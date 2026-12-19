@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { Resvg } = require('@resvg/resvg-js')
+const sharp = require('sharp')
 const { NtExecutable, NtExecutableResource, Resource, Data } = require('resedit')
 const pngToIco = require('png-to-ico').default
 
@@ -60,9 +61,14 @@ async function build() {
   fs.mkdirSync(dest, { recursive: true })
   for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
   await bundleFFmpeg(path.join(output, 'resources'))
-  const png = new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: 256 } })
-    .render()
-    .asPng()
+  const png = await sharp(
+    new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: 256 } })
+      .render()
+      .asPng()
+  )
+    .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
+    .toBuffer()
   fs.writeFileSync(path.join(dest, 'assets/icon.png'), png)
   const ico = Data.IconFile.from(await pngToIco(png))
   const exe = NtExecutable.from(fs.readFileSync(require('electron')), { ignoreCert: true })
