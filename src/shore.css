@@ -1,0 +1,494 @@
+/* Keep the lamp's pivot at the local origin of the lantern room. */
+.lightSweep,
+.lantern,
+.lampGlint {
+  opacity: 0;
+  animation: sweep 6.8s ease-in-out infinite -1s;
+}
+.lantern {
+  animation-name: glow;
+}
+.lampGlint {
+  animation-name: lens;
+}
+@keyframes sweep {
+  0%,
+  82%,
+  100% {
+    transform: scaleX(-1);
+    opacity: 0;
+  }
+  13% {
+    transform: scaleX(-0.98);
+    opacity: 0.85;
+  }
+  37% {
+    opacity: 1;
+  }
+  61% {
+    transform: scaleX(1);
+    opacity: 0.84;
+  }
+  78% {
+    transform: scaleX(0.82);
+    opacity: 0;
+  }
+}
+@keyframes glow {
+  0%,
+  82%,
+  100% {
+    opacity: 0.12;
+  }
+  16%,
+  60% {
+    opacity: 0.48;
+  }
+  37% {
+    opacity: 1;
+  }
+}
+@keyframes lens {
+  27%,
+  48% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  37% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* The four layers share a period and offset. The crest hits the rocks at 30%. */
+.breaker > * {
+  opacity: 0;
+  animation-duration: inherit;
+  animation-delay: inherit;
+  animation-iteration-count: infinite;
+}
+.crest {
+  animation-name: breakWave;
+  animation-timing-function: linear;
+}
+@keyframes breakWave {
+  0% {
+    transform: translate(123px, -9px) scale(1.15, 0.1);
+    opacity: 0;
+  }
+  19% {
+    transform: translate(39px, -3px) scale(1, 0.75);
+    opacity: 0.9;
+  }
+  30% {
+    transform: none;
+    opacity: 1;
+  }
+  43%,
+  100% {
+    transform: translate(-22px, 1px) scale(0.62, 0.18);
+    opacity: 0;
+  }
+}
+.splash {
+  animation-name: surge;
+  animation-timing-function: ease-out;
+}
+@keyframes surge {
+  0%,
+  28% {
+    transform: scale(0.38, 0.05);
+    opacity: 0;
+  }
+  32% {
+    opacity: 1;
+  }
+  37% {
+    transform: translate(-5px, 0) scale(0.9, 1);
+    opacity: 1;
+    animation-timing-function: ease-in;
+  }
+  46% {
+    transform: translate(-9px, 0) scale(1.23, 0.28);
+    opacity: 0.83;
+  }
+  51%,
+  100% {
+    transform: translate(-8px, 0) scale(1.4, 0.04);
+    opacity: 0;
+  }
+}
+.spray {
+  animation-name: seaSpray;
+  animation-timing-function: ease-out;
+}
+@keyframes seaSpray {
+  0%,
+  32% {
+    transform: scale(0.44, 0.34);
+    opacity: 0;
+  }
+  36% {
+    opacity: 1;
+  }
+  40% {
+    transform: translate(-7px, -1px) scale(1, 1);
+    opacity: 1;
+    animation-timing-function: ease-in;
+  }
+  54%,
+  100% {
+    transform: translate(-18px, 14px) scale(1.68, 0.44);
+    opacity: 0;
+  }
+}
+.wash {
+  animation-name: recede;
+}
+@keyframes recede {
+  0%,
+  27% {
+    transform: scale(0.46, 0.3);
+    opacity: 0;
+  }
+  41% {
+    transform: translate(-8px, 1px);
+    opacity: 0.98;
+  }
+  57% {
+    transform: translate(13px, 3px) scale(1.38, 0.8);
+    opacity: 0.75;
+  }
+  84%,
+  100% {
+    transform: translate(64px, 7px) scale(1.55, 0.25);
+    opacity: 0;
+  }
+}
+.whitecap {
+  transform-box: fill-box;
+  transform-origin: center bottom;
+  animation: curl 5s ease-in-out infinite;
+}
+.whitecap:nth-child(2) {
+  animation-delay: -2.8s;
+}
+.whitecap:nth-child(3) {
+  animation-delay: -1.3s;
+  animation-duration: 6s;
+}
+@keyframes curl {
+  0% {
+    transform: translate(50px, -6px) scale(0.3, 0.1);
+    opacity: 0;
+  }
+  42% {
+    transform: translate(6px, 0) scale(0.88, 1);
+    opacity: 0.88;
+  }
+  79%,
+  100% {
+    transform: translate(-48px, 6px) scale(1.25, 0.1);
+    opacity: 0;
+  }
+}
+.clouds {
+  animation: drift 19s ease-in-out infinite -5s;
+}
+.clouds.far {
+  animation-duration: 34s;
+  animation-delay: -20s;
+}
+.flock {
+  animation: soar 14s ease-in-out infinite alternate;
+}
+.flock.far {
+  animation-direction: alternate-reverse;
+  animation-duration: 18s;
+  animation-delay: -7s;
+}
+@keyframes soar {
+  0% {
+    transform: translate(-28px, 8px);
+  }
+  45% {
+    transform: translate(5px, -13px);
+  }
+  100% {
+    transform: translate(46px, 4px);
+  }
+}
+.ripples {
+  animation: swell 4.6s ease-in-out infinite alternate;
+}
+.ripples.far {
+  animation-duration: 6.3s;
+  animation-delay: -5s;
+}
+@keyframes swell {
+  from {
+    transform: translate(-13px, 2px);
+  }
+  to {
+    transform: translate(13px, -2px);
+  }
+}
+.reflections path,
+.wake,
+.pennant,
+.boat {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.reflections path {
+  animation: shimmer 3.8s ease-in-out infinite;
+}
+.reflections path:nth-child(2) {
+  animation-delay: -2.1s;
+}
+.reflections path:nth-child(3) {
+  animation-delay: -1.2s;
+}
+.reflections path:nth-child(4) {
+  animation-delay: -3s;
+}
+@keyframes shimmer {
+  0%,
+  100% {
+    transform: translate(-10px, -1px) scaleX(0.45);
+    opacity: 0.24;
+  }
+  50% {
+    transform: translate(8px, 2px) scaleX(1.08);
+    opacity: 0.94;
+  }
+}
+.boat {
+  transform-origin: center 90%;
+  animation: bob 5s ease-in-out infinite;
+}
+@keyframes bob {
+  0%,
+  100% {
+    transform: translate(-3px, -2px) rotate(-1.6deg);
+  }
+  52% {
+    transform: translate(3px, 3px) rotate(2deg);
+  }
+}
+.wake {
+  animation: wake 2.5s ease-in-out infinite alternate;
+}
+@keyframes wake {
+  from {
+    transform: scaleX(0.8);
+  }
+  to {
+    transform: scaleX(1.15);
+  }
+}
+.pennant {
+  transform-origin: right center;
+  animation: flutter 1.6s ease-in-out infinite;
+}
+@keyframes flutter {
+  25%,
+  78% {
+    transform: skewY(7deg) scaleX(0.93);
+  }
+  48% {
+    transform: skewY(-4deg);
+  }
+}
+/* Sun and moon move behind the ridges. The horizon holds the last warm light. */
+.settingSun {
+  transition: transform 1.85s ease-in-out;
+}
+.settingSun circle,
+.ridge,
+.waterline,
+.glimmer,
+.reflections,
+.ripples,
+.deepWater {
+  transition:
+    fill 1.2s,
+    opacity 1s;
+}
+.shore stop {
+  transition:
+    stop-color 1.25s,
+    stop-opacity 1.25s;
+}
+.nightSky,
+.windows,
+.horizonGlow {
+  opacity: 0;
+  transition: opacity 0.8s;
+}
+.moon {
+  transform: translate(-45px, 330px);
+  transition: transform 1.45s ease-in-out;
+}
+.headland,
+.clouds,
+.flock,
+.boat,
+.breaker,
+.whitecap {
+  transition: filter 1.15s;
+}
+.beacon {
+  transition: transform 1.3s;
+}
+[data-theme='dark'] .shore {
+  .settingSun {
+    transform: translate(37px, 253px);
+  }
+  .settingSun circle {
+    fill: #ff9562;
+  }
+  .horizonGlow {
+    opacity: 0.96;
+  }
+  .windows,
+  .nightSky {
+    opacity: 1;
+    transition-delay: 0.45s;
+  }
+  .moon {
+    transform: none;
+    transition-delay: 1.08s;
+  }
+  .twinkle {
+    animation: starlight 4.7s ease-in-out infinite;
+  }
+  #sky stop:first-child {
+    stop-color: #081a36;
+  }
+  #sky stop:nth-child(2) {
+    stop-color: #29386a;
+  }
+  #sky stop:last-child {
+    stop-color: #955477;
+  }
+  #water stop:first-child {
+    stop-color: #4174a0;
+  }
+  #water stop:nth-child(2) {
+    stop-color: #1d4a74;
+  }
+  #water stop:last-child {
+    stop-color: #0e254a;
+  }
+  #sunpath stop:first-child {
+    stop-color: #c1dcff;
+    stop-opacity: 0.66;
+  }
+  #sunpath stop:last-child {
+    stop-color: #88c5ff;
+  }
+  .ridge.far {
+    fill: #46436e;
+  }
+  .ridge {
+    fill: #303962;
+  }
+  .ridge.near {
+    fill: #232f57;
+  }
+  .ridge.closest {
+    fill: #182644;
+  }
+  .headland {
+    filter: brightness(0.56) saturate(0.82);
+  }
+  .boat {
+    filter: brightness(0.78) saturate(0.75);
+  }
+  .clouds {
+    filter: sepia(0.5) hue-rotate(207deg) brightness(0.77) opacity(0.32);
+  }
+  .flock {
+    filter: brightness(0.48);
+  }
+  .waterline {
+    fill: #6897bf;
+  }
+  .reflections,
+  .glimmer {
+    fill: #daeeff;
+  }
+  .deepWater {
+    fill: #15355e;
+  }
+  .ripples {
+    fill: #80c0eb;
+    opacity: 0.48;
+  }
+  .breaker,
+  .whitecap {
+    filter: sepia(0.68) hue-rotate(165deg) saturate(1.8) brightness(0.84);
+  }
+  .beacon {
+    transform: rotate(-5deg) scale(1.02, 1.32);
+  }
+  #beam stop:nth-child(2) {
+    stop-color: #ffecaa;
+    stop-opacity: 0.57;
+  }
+  .lightSweep {
+    animation-name: nightSweep;
+  }
+  .lantern {
+    animation-name: beaconGlow;
+  }
+}
+@keyframes nightSweep {
+  0%,
+  100% {
+    transform: scaleX(-1);
+    opacity: 0.8;
+  }
+  37% {
+    opacity: 1;
+  }
+  69% {
+    transform: scaleX(1);
+    opacity: 0.95;
+  }
+  84% {
+    opacity: 0.12;
+  }
+}
+@keyframes beaconGlow {
+  0%,
+  100% {
+    opacity: 0.58;
+  }
+  37% {
+    opacity: 1;
+  }
+  76% {
+    opacity: 0.44;
+  }
+}
+@keyframes starlight {
+  0%,
+  100% {
+    transform: scale(0.7);
+    opacity: 0.48;
+  }
+  50% {
+    transform: scale(1.1);
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-theme='dark'] .lightSweep {
+    opacity: 0.91;
+  }
+  [data-theme='dark'] .lantern {
+    opacity: 0.8;
+  }
+}

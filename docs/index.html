@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Gullp! | Shrink videos for Discord, right on your PC</title>
+    <meta
+      name="description"
+      content="A free Windows app (macOS in progress) that shrinks videos to fit Discord's upload limits. Trim, crop, compare before and after, and drag straight into chat."
+    />
+    <meta property="og:title" content="Gullp! | Shrink videos for Discord, right on your PC" />
+    <meta
+      property="og:description"
+      content="Pick a Discord size limit, trim out the boring bits, compare before and after, and drag the clip straight into chat. Works offline on your PC."
+    />
+    <meta property="og:image" content="media/og-preview.png" />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="icon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400..800;1,9..40,400..700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="brand" href="#">
+          <img src="icon.svg" alt="Gullp! logo" />
+          Gullp<span>!</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="#demo">Demo</a>
+          <a href="#features">Features</a>
+          <a href="#hardware">Formats</a>
+          <a href="#build">Build</a>
+        </nav>
+        <div class="nav-actions">
+          <button
+            id="theme-toggle"
+            class="icon-btn"
+            type="button"
+            aria-label="Switch between day and night harbour"
+            aria-pressed="false"
+            title="Switch day or night harbour"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            </svg>
+          </button>
+          <a
+            class="btn btn-secondary"
+            href="https://github.com/HazzJC/gullp"
+            target="_blank"
+            rel="noopener"
+          >
+            GitHub
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="wrap">
+          <div class="hero-head">
+            <div class="eyebrow">
+              <span class="eyebrow-dot" aria-hidden="true"></span>
+              Free Windows app · macOS in progress · Works offline
+            </div>
+            <h1>Shrink videos to fit Discord, right on your PC.</h1>
+            <p class="hero-sub">
+              Gullp! is a simple desktop video compressor with a small crew of animated seagulls.
+              Pick 10, 50, or 500 MB, trim out the boring bits, check how it looks side by side,
+              and drag the finished clip straight into chat.
+            </p>
+            <div class="hero-cta">
+              <a class="btn btn-primary" href="#demo">Watch the demo</a>
+              <a
+                class="btn btn-secondary"
+                href="https://github.com/HazzJC/gullp"
+                target="_blank"
+                rel="noopener"
+              >
+                View on GitHub
+              </a>
+              <a class="btn btn-secondary" href="#build">Build from source</a>
+            </div>
+          </div>
+
+          <div class="split-shell" id="harbour-split">
+            <div class="split-layer">
+              <img src="media/harbour-night.png" alt="Gullp! Night harbour screen" />
+            </div>
+            <div class="split-layer split-top">
+              <img src="media/harbour-day.png" alt="Gullp! Day harbour screen" />
+            </div>
+            <span class="split-badge left">Day harbour</span>
+            <span class="split-badge right">Night harbour</span>
+            <div
+              class="split-handle"
+              id="split-handle"
+              role="slider"
+              tabindex="0"
+              aria-label="Compare Day and Night harbour"
+              aria-valuemin="4"
+              aria-valuemax="96"
+              aria-valuenow="52"
+            >
+              <div class="split-knob" aria-hidden="true">&lt;&gt;</div>
+            </div>
+          </div>
+          <p class="split-caption">
+            Drag the slider to compare Day and Night harbour, or use the sun icon in the top bar.
+          </p>
+        </div>
+      </section>
+
+      <section class="block" id="demo">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>Drop, trim, compare, send.</h2>
+            <p>
+              A real recording of Gullp! running on Windows: switching to night mode, loading a
+              clip, comparing before and after, and compressing it to size.
+            </p>
+          </div>
+          <div class="demo-grid">
+            <div class="video-frame">
+              <video
+                src="media/demo.mp4"
+                poster="media/harbour-night.png"
+                controls
+                playsinline
+                muted
+                loop
+                preload="metadata"
+              ></video>
+            </div>
+            <ol class="steps-list">
+              <li>
+                <span class="step-num">1</span>
+                <div>
+                  <h3>Pick a size limit</h3>
+                  <p>
+                    Choose 10 MB, 50 MB, 500 MB, or type any custom size. Gullp! picks the best
+                    resolution and settings automatically.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">2</span>
+                <div>
+                  <h3>Trim out the boring bits</h3>
+                  <p>
+                    Shorten the ends, cut out middle sections, crop the frame, or let Find downtime
+                    and Find highlights point you to the best moments.
+                  </p>
+                </div>
+              </li>
+              <li>
+                <span class="step-num">3</span>
+                <div>
+                  <h3>Check it and drag into Discord</h3>
+                  <p>
+                    Preview a quick 5-second before and after comparison, then drag the finished
+                    file card straight into Discord or copy it to your clipboard.
+                  </p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="features">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>Made for game clips and everyday videos.</h2>
+            <p>
+              Everything you need before posting a clip in Discord, without opening heavy editing
+              software or uploading your videos to a random website.
+            </p>
+          </div>
+
+          <div class="tour-tabs" role="tablist" aria-label="App screenshots">
+            <button class="tour-tab" type="button" role="tab" data-tab="editor" aria-selected="true">
+              Editor &amp; Timeline
+            </button>
+            <button class="tour-tab" type="button" role="tab" data-tab="compare" aria-selected="false">
+              Before &amp; After
+            </button>
+            <button class="tour-tab" type="button" role="tab" data-tab="export" aria-selected="false">
+              Ready to Share
+            </button>
+            <button class="tour-tab" type="button" role="tab" data-tab="harbour" aria-selected="false">
+              Harbour Home
+            </button>
+          </div>
+
+          <div class="tour-stage">
+            <div class="tour-frame">
+              <img id="tour-img" src="media/editor-night.png" alt="Gullp! editor screenshot" />
+            </div>
+            <div class="tour-info">
+              <h3 id="tour-title">Simple timeline with live size estimate</h3>
+              <p id="tour-desc"></p>
+              <ul class="tour-bullets" id="tour-bullets"></ul>
+            </div>
+          </div>
+
+          <div class="feat-grid">
+            <article class="feat-card">
+              <h3>Stays on your computer</h3>
+              <p>
+                Everything runs locally with FFmpeg built in. No accounts, no uploads, and no
+                watermarks.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Pick your audio tracks</h3>
+              <p>
+                Great for OBS and ShadowPlay clips with separate game and mic audio. Tick what you
+                want to keep and even out the volume.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Always fits your limit</h3>
+              <p>
+                Gullp! checks the finished file size every time and retries slightly smaller if a
+                clip ever comes out over the limit.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Auto captions and part split</h3>
+              <p>
+                Add automatic captions or split a longer video into multiple Discord-sized parts in
+                one go.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Clips folder inbox</h3>
+              <p>
+                Watch your recordings folder so your newest clips show up right at the top when you
+                open Gullp!.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Friendly shortcuts</h3>
+              <p>
+                Step frame by frame with Shift+Arrows, set trim points with I and O, and hold B in
+                Compare to check the original.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="hardware">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>Formats and graphics cards</h2>
+            <p>
+              You never have to touch these settings if you do not want to. Gullp! checks what your
+              PC supports on launch and uses your graphics card automatically for fast exports.
+            </p>
+          </div>
+
+          <div class="tables-grid">
+            <div class="table-card">
+              <h3>Output formats</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Format</th>
+                    <th>File type</th>
+                    <th>Good to know</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>H.264</strong></td>
+                    <td>MP4 / AAC</td>
+                    <td>Default. Plays everywhere Discord does</td>
+                  </tr>
+                  <tr>
+                    <td><strong>HEVC</strong></td>
+                    <td>MP4 / AAC</td>
+                    <td>Smaller files; some browsers cannot play it</td>
+                  </tr>
+                  <tr>
+                    <td><strong>AV1</strong></td>
+                    <td>MP4 / AAC</td>
+                    <td>Smallest files; older devices may not play it</td>
+                  </tr>
+                  <tr>
+                    <td><strong>VP9</strong></td>
+                    <td>WebM / Opus</td>
+                    <td>Compact WebM for desktop and browsers</td>
+                  </tr>
+                  <tr>
+                    <td><strong>GIF</strong></td>
+                    <td>GIF</td>
+                    <td>Silent looping clip for short reactions</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="table-card">
+              <h3>Supported hardware</h3>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Hardware</th>
+                    <th>Used for</th>
+                    <th>Formats</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>NVIDIA graphics</strong></td>
+                    <td>NVENC</td>
+                    <td>H.264, HEVC, AV1 (RTX 40+)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>AMD graphics</strong></td>
+                    <td>AMF</td>
+                    <td>H.264, HEVC, AV1 (RX 7000+)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Intel graphics</strong></td>
+                    <td>Quick Sync</td>
+                    <td>H.264, HEVC, VP9, AV1 (Arc+)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Apple Mac</strong></td>
+                    <td>VideoToolbox</td>
+                    <td>H.264, HEVC (macOS)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Windows fallback</strong></td>
+                    <td>Media Foundation</td>
+                    <td>H.264, HEVC (opt-in)</td>
+                  </tr>
+                  <tr>
+                    <td><strong>CPU</strong></td>
+                    <td>Software encoding</td>
+                    <td>All formats (two-pass quality)</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="block" id="build">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>Run or build from source</h2>
+            <p>
+              Needs Node.js 24+ on Windows. The first run downloads FFmpeg 9.1 into
+              <code>vendor/ffmpeg</code> automatically and verifies its file hash.
+            </p>
+          </div>
+          <div class="build-grid">
+            <div class="code-card">
+              <div class="code-head">
+                <span>PowerShell</span>
+                <button id="copy-build" class="copy-btn" type="button">Copy</button>
+              </div>
+              <pre><code id="build-code">git clone https://github.com/HazzJC/gullp.git
+cd gullp
+npm.cmd ci
+npm.cmd start        # build and open Gullp!
+npm.cmd test         # run engine tests
+npm.cmd run test:ui  # run desktop UI tests
+npm.cmd run package  # build Windows folder in release\Gullp</code></pre>
+            </div>
+            <div class="notes-card">
+              <h3>Packaging and credits</h3>
+              <p>
+                <code>npm run package</code> creates a ready-to-run Windows folder at
+                <code>release\Gullp\Gullp.exe</code> with FFmpeg bundled inside
+                <code>resources\ffmpeg</code>.
+              </p>
+              <p>
+                The bundled FFmpeg is GPL-licensed (Gyan's full shared build on Windows and Martin
+                Riedl's static builds on macOS). <code>LICENSE.txt</code> and
+                <code>SOURCE.txt</code> ship right beside the binaries.
+              </p>
+              <p>
+                The animated seagull crew is pre-rendered from 3D models in Blender 5 using
+                <code>scripts/crew.py</code> and <code>scripts/atlas.mjs</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="wrap footer-inner">
+        <div>
+          <strong>Gullp!</strong> · Local video compression for Discord.
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/HazzJC/gullp" target="_blank" rel="noopener">
+            GitHub
+          </a>
+          <a href="https://github.com/HazzJC/gullp/issues" target="_blank" rel="noopener">
+            Issues
+          </a>
+          <a href="media/demo.mp4">Demo video (MP4)</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,243 @@
+﻿/* Night colours apply to the controls and illustration only. Keep video colours intact. */
+.themeSwitch svg {
+  fill: #ffda81;
+  transition: transform 0.4s;
+}
+.themeSwitch:hover svg {
+  transform: rotate(-18deg);
+}
+.brand,
+.actions,
+.landing,
+.invitation h1,
+.invitation p {
+  transition:
+    background-color 0.5s,
+    color 0.5s;
+}
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ink: #eff6ff;
+  --blue: #80dafa;
+  --line: #304765;
+  --tide: #40d6c6;
+  --panel: #14243b;
+  --raised: #203651;
+  --border: #415976;
+  --muted: #afc3da;
+  --mist: #c3d7ed;
+  background: #0b1728;
+  color: var(--ink);
+
+  .brand img {
+    filter: drop-shadow(0 0 2px #8acffe77);
+  }
+  .brand span {
+    color: #ff8556;
+  }
+  .themeSwitch {
+    color: #ffdb80;
+  }
+  .landing {
+    background: #101e34;
+  }
+  .drop {
+    background: #17284a;
+  }
+  .invitation h1 {
+    text-shadow: 0 2px 5px #15183245;
+  }
+  .invitation p {
+    color: #e4edff;
+  }
+  .drop.drag:after {
+    border-color: #b3ecff;
+    background: #b2ccff18;
+  }
+  .homeCrew .worker,
+  .lookout .worker {
+    filter: drop-shadow(0 2px 2px #05173450) brightness(0.95);
+  }
+  .homeCrew:before,
+  .homeCrew .crewLeft:before,
+  .homeCrew .crewRight:before,
+  .successCrew:before {
+    background: radial-gradient(closest-side, #0c122f85, transparent);
+  }
+  .primary,
+  .inboxAction,
+  .splitLine b {
+    color: #132945;
+  }
+  button:not(.primary, .sample, .inboxAction, .preset, .lastExport, .secondary):hover {
+    background-color: #96cfff24;
+  }
+  :is(button, input, select):focus-visible {
+    outline-color: #81dcff;
+  }
+  .card,
+  dialog,
+  .inboxBanner {
+    background: var(--panel);
+    border-color: var(--line);
+  }
+  dialog::backdrop {
+    background: #020b1baa;
+  }
+  .sample,
+  .secondary,
+  .preset,
+  .partRow > button.icon,
+  select,
+  .timeField,
+  .cueTimes input,
+  .cueText {
+    color: var(--ink);
+    background: var(--raised);
+    border-color: var(--border);
+  }
+  .captionModelsBox {
+    background: #1a2f47;
+    border-color: var(--line);
+  }
+  .captionPresets {
+    background: #1c3550;
+  }
+  .captionPresets button.active {
+    background: #295573;
+    color: #d2f4ff;
+  }
+  .cueIndex,
+  .cueTimes {
+    color: var(--muted);
+  }
+  .cueDelete {
+    color: #f0a89b;
+  }
+  .sample {
+    background: #182947;
+    border-color: #6985a8;
+    box-shadow: 0 3px 0 #0a1b33;
+  }
+  .sample svg,
+  .inboxBanner > svg,
+  footer span:last-child svg {
+    color: #ff986c;
+  }
+  .sample:hover,
+  .secondary:hover,
+  .preset:hover {
+    background: #2c4564;
+    border-color: #7796b9;
+  }
+  small,
+  .note,
+  .steps p,
+  .setup p,
+  .inlineStatus,
+  .inboxBanner small,
+  .inboxDismiss,
+  .trackVol span,
+  .progressRow,
+  .playbar span,
+  footer,
+  .custom span,
+  .fileCard small {
+    color: var(--muted);
+  }
+  .custom input::placeholder {
+    color: var(--mist);
+  }
+  footer,
+  .fileRow,
+  .estimate,
+  .audioPolish,
+  .checkToggle,
+  .numbers div + div {
+    border-color: var(--line);
+  }
+  .preset.active,
+  .preset:focus-within {
+    background: #114248;
+    color: #affff1;
+    border-color: var(--tide);
+  }
+  .preset.active small {
+    color: #9ae6df;
+  }
+  .preset .lucide {
+    color: #123740;
+  }
+  .stage,
+  .compareStage {
+    background: #071321;
+  }
+  .strip .selection b:after {
+    background: #132945;
+  }
+  .timelineZoom,
+  .viewModes,
+  .setup code,
+  .recipe,
+  .splitPrompt,
+  .fileCard {
+    background: #1c3550;
+    color: var(--ink);
+    border-color: #396282;
+  }
+  .recipe .auto,
+  .badge,
+  .fileCard:hover,
+  .viewModes button[aria-pressed='true'] {
+    background: #295573;
+    color: #d2f4ff;
+  }
+  .cuts button,
+  .playbar .active,
+  .lastExport,
+  .qualityBadge {
+    background: #123e41;
+    color: #98f7db;
+    border-color: #267466;
+  }
+  .lastExport:hover {
+    background: #1b5050;
+  }
+  .finished h2 svg,
+  .lastExport > svg,
+  .lastExport .open {
+    color: #74e8ce;
+  }
+  .warning,
+  .qualityBadge.mid {
+    background: #4c371e;
+    border-color: #8a6533;
+    color: #ffda93;
+  }
+  .loudTag,
+  .qualityBadge.low {
+    background: #572e37;
+    border-color: #77404b;
+    color: #ffb8a1;
+  }
+  .toast {
+    background: #233e5b;
+  }
+  progress::-webkit-progress-bar {
+    background: var(--raised);
+  }
+  input[type='range'] {
+    accent-color: #63c7ef;
+  }
+  .replaceDrop {
+    background: #142943eb;
+    border-color: var(--blue);
+  }
+  .workshop:not(.compact) {
+    background: linear-gradient(#112746, #4e5081 72%, #265581 72%, #163252);
+  }
+  .workshop:not(.compact):before,
+  .workshop:not(.compact):after {
+    opacity: 0.22;
+  }
+}

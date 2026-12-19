@@ -1,0 +1,327 @@
+const { _electron } = require('playwright-core')
+const assert = require('node:assert/strict')
+const { mkdtemp, rm, readdir, readFile, writeFile } = require('node:fs/promises')
+const os = require('node:os')
+const path = require('node:path')
+const test = require('node:test')
+
+const packaged = process.argv.includes('--packaged')
+const executablePath = packaged ? path.resolve('release/Gullp/Gullp.exe') : require('electron')
+const env = { ...process.env }
+delete env.ELECTRON_RUN_AS_NODE
+
+test(
+  'welcome animations, reduced motion and quitting without loading a file',
+  { timeout: 30000 },
+  async (t) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'gullp-welcome-'))
+    t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }))
+    const app = await _electron.launch({
+      env,
+      executablePath,
+      args: [...(packaged ? [] : ['.']), '--user-data-dir=' + dir],
+    })
+    const child = app.process()
+    try {
+      const page = await app.firstWindow()
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      const press = page.locator('.homeCrew .press')
+      await press.waitFor()
+      const positions = await press.evaluate((el) => {
+        const [jump] = el.getAnimations()
+        jump.pause()
+        const duration = jump.effect.getComputedTiming().duration
+        return Array.from({ length: 65 }, (_, i) => {
+          jump.currentTime = ((i + 0.5) / 64) * duration
+          return getComputedStyle(el).backgroundPosition.split(' ').map(parseFloat)
+        })
+      })
+      for (const [index, [x, y]] of positions.entries()) {
+        assert.equal(Math.round((x * 7) / 100), index % 8)
+        assert.equal(Math.round((y * 7) / 100), Math.floor((index % 64) / 8))
+      }
+      const shore = await page.locator('.shore').evaluate((el) => {
+        const beam = el.querySelector('.lightSweep')
+        const breaker = el.querySelector('.breaker')
+        const surf = breaker.getAnimations({ subtree: true })
+        const { delay, duration } = surf[0].effect.getComputedTiming()
+        const sample = (phase) => {
+          for (const animation of surf) {
+            animation.pause()
+            animation.currentTime = duration * phase + delay
+          }
+          return ['.crest', '.spray', '.wash'].map((part) =>
+            Number(getComputedStyle(breaker.querySelector(part)).opacity)
+          )
+        }
+        return { sweeping: beam.getAnimations().length > 0, phases: [0.28, 0.4, 0.57].map(sample) }
+      })
+      assert.ok(shore.sweeping)
+      const [approach, impact, retreat] = shore.phases
+      assert.ok(approach[0] > 0.8 && approach[1] === 0)
+      assert.ok(impact[1] > 0.9 && retreat[1] === 0 && retreat[2] > 0.5)
+      const preset = page.getByRole('button', { name: /50 MB/ })
+      await preset.click()
+      assert.equal(await preset.getAttribute('aria-pressed'), 'true')
+      assert.equal(
+        await preset.locator('svg').evaluate((el) => getComputedStyle(el).animationName),
+        'checkSize'
+      )
+      const theme = page.getByRole('button', { name: 'Dark mode' })
+      await theme.click()
+      await page.waitForFunction(
+        () =>
+          document.querySelector('.settingSun').getBoundingClientRect().top >
+          document.querySelector('.moon').getBoundingClientRect().bottom
+      )
+      assert.equal(await theme.getAttribute('aria-pressed'), 'true')
+      await page.reload()
+      await page.locator('[data-theme=dark] .lookout .sleep').waitFor()
+      assert.equal(
+        await page.locator('.lightSweep').evaluate((el) => getComputedStyle(el).animationName),
+        'nightSweep'
+      )
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.waitForFunction(() => document.getAnimations().length === 0)
+      assert.ok(
+        await page.locator('.lightSweep').evaluate((el) => Number(getComputedStyle(el).opacity) > 0.8)
+      )
+      await theme.click()
+      assert.equal(await theme.getAttribute('aria-pressed'), 'false')
+      assert.equal(await press.evaluate((el) => getComputedStyle(el).backgroundPosition), '0% 0%')
+    } finally {
+      await app.close()
+    }
+    assert.equal(child.exitCode, 0)
+  }
+)
+
+test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
+  const { probe, configure } = await import('../desktop/engine.mjs')
+  const vendor = path.resolve('vendor/ffmpeg', process.platform + '-' + process.arch)
+  const exe = process.platform === 'win32' ? '.exe' : ''
+  if (require('node:fs').existsSync(path.join(vendor, 'ffprobe' + exe)))
+    configure({ ffmpeg: path.join(vendor, 'ffmpeg' + exe), ffprobe: path.join(vendor, 'ffprobe' + exe) })
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'gullp-ui-'))
+  const dest = path.join(dir, 'Flower-gullp.mp4')
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }))
+  const app = await _electron.launch({
+    env,
+    executablePath,
+    args: [...(packaged ? [] : ['.']), '--user-data-dir=' + path.join(dir, 'profile')],
+  })
+  try {
+    await app.evaluate(({ app }, dir) => app.setPath('temp', dir), dir)
+    const page = await app.firstWindow()
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    page.setDefaultTimeout(15000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    const click = (name) => page.getByRole('button', { name, exact: true }).click()
+    await page.locator('.homeCrew .press').waitFor()
+    assert.equal(await page.title(), 'Gullp!')
+    assert.equal(await page.locator('.brand').textContent(), 'Gullp!')
+    await page.evaluate(async () => {
+      for (const name of ['snip', 'wave', 'sleep', 'shine', 'fly', 'press', 'scan']) {
+        const image = new Image()
+        image.src = './crew/' + name + '.webp'
+        await image.decode()
+        if (image.width < 1200 || image.height < 1200) throw Error('Missing animation sheet for ' + name)
+      }
+    })
+    const press = page.locator('.homeCrew .press')
+    const frame = await press.evaluate((el) => getComputedStyle(el).backgroundPosition)
+    await page.waitForFunction(
+      (prev) => getComputedStyle(document.querySelector('.homeCrew .press')).backgroundPosition !== prev,
+      frame
+    )
+    await click('Settings')
+    await page.getByRole('combobox').first().waitFor()
+    await page
+      .locator('dialog')
+      .getByText(/FFmpeg 9/)
+      .waitFor()
+    await page
+      .locator('dialog')
+      .getByText(/Auto captions model/)
+      .waitFor()
+    await page
+      .locator('dialog')
+      .getByText(/Notify when an export finishes/)
+      .waitFor()
+    await page
+      .locator('dialog')
+      .getByText(/^(Found|No supported)/)
+      .waitFor()
+    await page.locator('dialog').getByTitle('Close').click()
+    await page.getByPlaceholder('Custom').fill('0.4')
+    await click('Try a sample')
+    await page.waitForFunction(() => document.querySelector('.stage video')?.readyState >= 2)
+    await click('Dark mode')
+    await click('Advanced controls')
+    await page.getByLabel('Speed', { exact: true }).selectOption('2')
+    await page.getByLabel('Format', { exact: true }).selectOption('gif')
+    await click('Preview 2.5s')
+    await page.waitForFunction(() => {
+      const [after, before] = document.querySelectorAll('dialog video')
+      return (
+        after?.currentTime > 0.25 &&
+        before?.playbackRate === 2 &&
+        Math.abs(before.currentTime - after.currentTime * 2) < 0.15
+      )
+    })
+    await page.keyboard.press('Escape')
+    await page.getByLabel('Format', { exact: true }).selectOption('h264')
+    await click('Reset to auto')
+    await click('Advanced controls')
+    await click('Crop')
+    await page.locator('.cropper .snip').waitFor()
+    await click('1:1')
+    await click('Done')
+    await click('Preview 5s')
+    await page.getByText('Compare preview').waitFor()
+    await page.locator('dialog .qualityBadge').waitFor()
+    assert.match(await page.locator('dialog .qualityBadge').innerText(), /Quality\s+\d+\/100/)
+    const before = page.locator('.comparisonLabel.before')
+    const after = page.locator('.comparisonLabel.after')
+    assert.match(await before.innerText(), /Original/)
+    assert.match(await after.innerText(), /Compressed/)
+    assert.ok((await before.boundingBox()).x < (await after.boundingBox()).x)
+    await click('After')
+    assert.equal(await before.count(), 0)
+    await page.keyboard.down('b')
+    await before.waitFor()
+    assert.equal(await after.count(), 0)
+    await page.keyboard.up('b')
+    await after.waitFor()
+    await click('Split')
+    const divider = page.getByRole('slider', { name: 'Before and after divider' })
+    await divider.press('ArrowRight')
+    assert.equal(await divider.getAttribute('aria-valuenow'), '55')
+    await page.locator('dialog').getByTitle('Zoom in').click()
+    await page.locator('dialog').getByTitle('Play').click()
+    await page.waitForFunction(() =>
+      Array.from(document.querySelectorAll('dialog video')).every((v) => v.currentTime > 0.25)
+    )
+    const bounds = await page.locator('.compareFrame').boundingBox()
+    assert.ok(bounds?.width > 200 && bounds?.height > 200)
+    await page.locator('dialog').getByTitle('Close').click()
+    await page.getByText(/Updated from preview/).waitFor()
+    await page.getByTitle('Zoom in timeline').click()
+    await page.getByRole('button', { name: '2×' }).waitFor()
+    await page.getByTitle('Reset timeline zoom').click()
+    await page.keyboard.press('.')
+    await page.keyboard.press('i')
+    await page.locator('.toast').waitFor()
+    await page.keyboard.press('Control+z')
+    await click('Find downtime')
+    await page.getByText('Review downtime').waitFor()
+    await click('Done')
+    const start = page.locator('.timeField').first()
+    await start.fill('0.5')
+    await start.press('Enter')
+    await click('Start cut')
+    const trimGull = await page.locator('.trimGull').boundingBox()
+    const playButton = await page.locator('.editing .playbar button').first().boundingBox()
+    assert.ok(
+      trimGull.y >= playButton.y + playButton.height,
+      'Cut animation must clear the playback controls'
+    )
+    const strip = await page.locator('.strip').boundingBox()
+    await page.mouse.click(strip.x + strip.width * 0.4, strip.y + 15)
+    await page.getByRole('button', { name: /^End cut/ }).click()
+    await page.locator('.offcut').waitFor()
+    await page.locator('.cuts button').waitFor()
+    await page.keyboard.press('Control+z')
+    await page.waitForFunction(() => !document.querySelector('.cuts button'))
+    await page.locator('.toast').waitFor()
+    await page.keyboard.press('Control+Shift+z')
+    await page.locator('.cuts button').waitFor()
+    assert.equal(await page.getByRole('button', { name: 'Auto', exact: true }).count(), 0)
+    await page.locator('.recipe .badge').waitFor()
+    await click('Advanced controls')
+    await page.getByRole('slider', { name: 'Resolution' }).press('ArrowLeft')
+    await page.getByRole('slider', { name: 'Video bitrate' }).press('ArrowLeft')
+    await page.locator('.compact .shine').waitFor()
+    await page.getByRole('button', { name: 'Reset to auto' }).waitFor()
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showSaveDialog = async (_window, options) => ({
+        filePath: dir + '/' + options.defaultPath.split(/[\\/]/).pop(),
+      })
+    }, dir)
+    await click('Compress video')
+    await page.locator('.successCrew .wave').waitFor()
+    assert.match(await page.locator('.fileCard').innerText(), /Flower-gullp\.mp4/)
+    await page.locator('.fileCard img').waitFor()
+    await page.getByRole('button', { name: 'Copy to clipboard' }).waitFor()
+    // Closing the result keeps the export until it is replaced.
+    await page.locator('dialog').getByTitle('Close').click()
+    await page.getByRole('button', { name: '10 MB', exact: true }).click()
+    await page.getByRole('button', { name: /Unsaved export/ }).click()
+    await page.getByText('Ready to share!').waitFor()
+    assert.match(await page.locator('.finished h2').innerText(), /0\.4 MB/)
+    await click('Watch full export')
+    await page.waitForFunction(() => document.querySelector('.finished video')?.readyState >= 2)
+    await click('Save MP4')
+    await page.getByText('Video saved').waitFor()
+    const result = await probe(dest)
+    assert.equal(result.codec, 'h264')
+    assert.ok(
+      result.width === result.height &&
+        result.audio &&
+        result.bytes <= 400000 &&
+        Math.abs(result.duration - 3) < 0.1,
+      JSON.stringify(result)
+    )
+    await page.locator('dialog').getByTitle('Close').click()
+    await page.getByRole('button', { name: /Saved export/ }).waitFor()
+    await page.getByTitle('Close video').click()
+    await page.getByText('Close this video?').waitFor()
+    await page.locator('dialog').getByRole('button', { name: 'Close video' }).click()
+    await page.getByText('Drop a video here').waitFor()
+    await click('Try a sample')
+    await click('Compress video')
+    await page.getByText('Ready to share!').waitFor()
+    await page.keyboard.press('Escape')
+    await app.evaluate(({ dialog }) => {
+      dialog.showOpenDialog = async () => ({ filePaths: [process.cwd() + '/assets/Flower.mp4'] })
+    })
+    await page.keyboard.press('Control+o')
+    await page.getByText("Your compressed video hasn't been saved").waitFor()
+    await click('Keep editing')
+    // A folder picker does not confirm replacement. Preserve all files on collision.
+    await app.evaluate(({ dialog }, dir) => {
+      dialog.showOpenDialog = async () => ({ filePaths: [dir] })
+    }, dir)
+    const names = await page.evaluate(async () => {
+      const parts = await window.gull.encodeSplit(
+        {
+          start: 0,
+          end: 5,
+          cuts: [],
+          crop: { x: 0, y: 0, w: 1, h: 1 },
+          target: 1,
+          codec: 'h264',
+          encoder: 'cpu',
+        },
+        2
+      )
+      return parts.map((part) => part.name)
+    })
+    await writeFile(path.join(dir, names[1]), 'preserve me')
+    await assert.rejects(
+      page.evaluate(() => window.gull.saveAll()),
+      /already exists/
+    )
+    assert.equal(await readFile(path.join(dir, names[1]), 'utf8'), 'preserve me')
+    assert.ok(!(await readdir(dir)).includes(names[0]))
+    assert.ok((await readdir(dir)).some((name) => name.startsWith('gullp-')))
+    assert.deepEqual(errors, [])
+  } finally {
+    await app.close()
+  }
+  assert.equal(
+    (await readdir(dir)).some((name) => name.startsWith('gullp-')),
+    false
+  )
+})

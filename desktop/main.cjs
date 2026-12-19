@@ -1,0 +1,895 @@
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Notification,
+  dialog,
+  ipcMain,
+  nativeImage,
+  protocol,
+  shell,
+} = require('electron')
+const fs = require('node:fs')
+const fsp = fs.promises
+const path = require('node:path')
+const https = require('node:https')
+const { execFile } = require('node:child_process')
+const { randomUUID } = require('node:crypto')
+const { Readable } = require('node:stream')
+const { pipeline } = require('node:stream/promises')
+const { pathToFileURL } = require('node:url')
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'gull', privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } },
+])
+if (process.platform === 'win32') app.setAppUserModelId('app.gullp')
+
+const index = path.join(__dirname, '../dist/index.html')
+const mac = process.platform === 'darwin'
+const videoExts = 'mp4 mov m4v mkv webm avi wmv flv mpg mpeg ts mts m2ts ogv mxf 3gp'.split(' ')
+const videoExtSet = new Set(videoExts.map((e) => '.' + e))
+const media = new Map()
+const outputs = new Map()
+const captionCache = new Map()
+const pending = new Set()
+const watchers = []
+const types = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  gif: 'image/gif',
+  jpg: 'image/jpeg',
+  png: 'image/png',
+}
+
+let win, scratch, current, job, engine, srt, planMod, finished, saved, status, inboxTimer, pendingOpenFile, configCache
+
+const configFile = () => path.join(app.getPath('userData'), 'settings.json')
+const modelPath = (id = 'tiny') => {
+  const def = srt?.captionModels[id] || srt?.captionModels.tiny
+  return path.join(app.getPath('userData'), 'models', def ? def.file : 'ggml-tiny.bin')
+}
+
+function readConfig() {
+  if (configCache) return configCache
+  try {
+    configCache = JSON.parse(fs.readFileSync(configFile(), 'utf8'))
+  } catch {
+    configCache = {}
+  }
+  return configCache
+}
+let configWrites = Promise.resolve()
+function writeConfig(patch) {
+  configCache = { ...readConfig(), ...patch }
+  configWrites = configWrites
+    .catch(() => {})
+    .then(async () => {
+      await fsp.mkdir(path.dirname(configFile()), { recursive: true })
+      await fsp.writeFile(configFile(), JSON.stringify(configCache, null, 2))
+      return configCache
+    })
+  return configWrites
+}
+const windowSurface = (dark) => (dark ? '#0b1728' : '#f3f9fb')
+const overlay = (dark) => ({ color: '#00000000', symbolColor: dark ? '#e0ebff' : '#193551', height: 42 })
+
+function extractVideoArg(argv) {
+  for (const arg of argv.slice(app.isPackaged ? 1 : 2)) {
+    if (!arg || arg.startsWith('-')) continue
+    const ext = path.extname(arg).toLowerCase()
+    if (!videoExtSet.has(ext)) continue
+    try {
+      if (fs.statSync(arg).isFile()) return path.resolve(arg)
+    } catch {}
+  }
+  return undefined
+}
+
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const file = extractVideoArg(argv)
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.focus()
+      if (file) win.webContents.send('open-file', file)
+    } else if (file) {
+      pendingOpenFile = file
+    }
+  })
+}
+
+function url(file) {
+  const key = randomUUID()
+  media.set(key, file)
+  return 'gull://media/' + key
+}
+async function serve(request) {
+  const file = media.get(new URL(request.url).pathname.slice(1))
+  if (!file) return new Response(null, { status: 404 })
+  const { size } = await fsp.stat(file)
+  const match = request.headers.get('range')?.match(/^bytes=(\d+)-(\d*)$/)
+  const start = match ? Number(match[1]) : 0
+  const end = match?.[2] ? Math.min(size - 1, +match[2]) : size - 1
+  if (start > end) return new Response(null, { status: 416 })
+  const headers = {
+    'Content-Type': types[path.extname(file).slice(1).toLowerCase()] || 'video/mp4',
+    'Accept-Ranges': 'bytes',
+    'Content-Length': String(end - start + 1),
+  }
+  if (match) headers['Content-Range'] = `bytes ${start}-${end}/${size}`
+  const stream = fs.createReadStream(file, { start, end })
+  request.signal.addEventListener('abort', () => stream.destroy(), { once: true })
+  return new Response(Readable.toWeb(stream), { status: match ? 206 : 200, headers })
+}
+const inside = (file) => !!scratch && !path.relative(scratch, file).startsWith('..')
+
+// Prefer the copy of FFmpeg shipped with the app, then one on the PATH.
+async function locate() {
+  const exe = process.platform === 'win32' ? '.exe' : ''
+  const target = `${process.platform}-${process.arch}`
+  const candidates = [
+    [path.join(process.resourcesPath, 'ffmpeg'), 'bundled'],
+    [path.join(__dirname, '../vendor/ffmpeg', target), 'bundled'],
+  ]
+    .filter(([dir]) => fs.existsSync(path.join(dir, 'ffmpeg' + exe)))
+    .map(([dir, source]) => [
+      { ffmpeg: path.join(dir, 'ffmpeg' + exe), ffprobe: path.join(dir, 'ffprobe' + exe) },
+      source,
+    ])
+  candidates.push([{ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }, 'system'])
+  for (const [paths, source] of candidates) {
+    if (source === 'bundled' && !fs.existsSync(paths.ffprobe)) continue
+    engine.configure(paths)
+    try {
+      const version = await engine.version()
+      engine.detect()
+      return { ready: true, source, version }
+    } catch {}
+  }
+  return { ready: false }
+}
+async function getStatus(refresh) {
+  if (refresh || !status) status = locate()
+  const found = await status
+  if (!found.ready) status = undefined
+  return { ...found, platform: process.platform }
+}
+
+function clear() {
+  media.clear()
+  outputs.clear()
+  captionCache.clear()
+  current = finished = saved = undefined
+  const old = scratch
+  scratch = undefined
+  if (old)
+    return fsp.rm(old, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(() => {})
+}
+const trusted = (event) => event.senderFrame?.url === pathToFileURL(index).href
+function handler(name, fn) {
+  ipcMain.handle(name, async (event, ...args) => {
+    if (!trusted(event)) throw Error('Unknown window')
+    const work = Promise.resolve(fn(...args))
+    pending.add(work)
+    try {
+      return await work
+    } finally {
+      pending.delete(work)
+    }
+  })
+}
+function task(name, fn) {
+  handler(name, async (...args) => {
+    if (job) throw Error('Another job is in progress.')
+    job = new AbortController()
+    const { signal } = job
+    try {
+      const result = await fn(
+        signal,
+        (label, value, detail) => {
+          if (win && !win.isDestroyed()) {
+            win.webContents.send('progress', label, Math.min(1, value), detail)
+            win.setProgressBar(Math.min(1, value))
+          }
+        },
+        ...args
+      )
+      signal.throwIfAborted()
+      return result
+    } catch (e) {
+      if (signal.aborted) throw Error('Cancelled')
+      throw e
+    } finally {
+      job = undefined
+      if (win && !win.isDestroyed()) win.setProgressBar(-1)
+    }
+  })
+}
+
+// ---------- Clip inbox watcher ----------
+function recordingFolders() {
+  const dirs = []
+  try {
+    const videos = app.getPath('videos')
+    if (process.platform === 'win32') {
+      dirs.push(
+        [videos, 'Videos'],
+        [path.join(videos, 'Captures'), 'Xbox Game Bar'],
+        [path.join(videos, 'NVIDIA'), 'ShadowPlay'],
+        [path.join(videos, 'OBS'), 'OBS']
+      )
+    } else if (mac) {
+      const home = app.getPath('home')
+      dirs.push([path.join(home, 'Movies'), 'Movies'], [path.join(home, 'Desktop'), 'Desktop'])
+    } else {
+      dirs.push([videos, 'Videos'])
+    }
+  } catch {}
+  return dirs.filter(([dir]) => {
+    try {
+      return fs.statSync(dir).isDirectory()
+    } catch {
+      return false
+    }
+  })
+}
+
+async function scanInbox() {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000
+  const found = []
+  const seen = new Set()
+  const inspectDir = async (dir, label, depth) => {
+    let entries
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name)
+      if (entry.isDirectory() && depth > 0) {
+        await inspectDir(fullPath, label, depth - 1)
+        continue
+      }
+      if (!entry.isFile()) continue
+      const lower = entry.name.toLowerCase()
+      const ext = path.extname(lower)
+      if (!videoExtSet.has(ext)) continue
+      if (/-gullp\b/i.test(entry.name) || /-part\d+\b/i.test(entry.name)) continue
+      if (seen.has(fullPath)) continue
+      try {
+        const st = await fsp.stat(fullPath)
+        if (st.size < 16384 || st.mtimeMs < cutoff) continue
+        // Skip files modified within the last 1.5s that may still be recording/writing.
+        if (Date.now() - st.mtimeMs < 1500) continue
+        seen.add(fullPath)
+        found.push({ path: fullPath, name: entry.name, bytes: st.size, mtime: st.mtimeMs, folder: label })
+      } catch {}
+    }
+  }
+  for (const [dir, label] of recordingFolders()) {
+    await inspectDir(dir, label, label === 'ShadowPlay' ? 1 : 0)
+  }
+  return found.sort((a, b) => b.mtime - a.mtime).slice(0, 6)
+}
+
+function scheduleInboxRefresh() {
+  clearTimeout(inboxTimer)
+  inboxTimer = setTimeout(async () => {
+    if (!win || win.isDestroyed()) return
+    const clips = await scanInbox().catch(() => [])
+    if (!win.isDestroyed()) win.webContents.send('inbox-update', clips)
+  }, 1800) // Wait past scanInbox's 1.5 second guard for files still being written.
+}
+
+function startInboxWatchers() {
+  for (const w of watchers.splice(0)) {
+    try {
+      w.close()
+    } catch {}
+  }
+  for (const [dir, label] of recordingFolders()) {
+    try {
+      const w = fs.watch(dir, { recursive: label === 'ShadowPlay' && process.platform === 'win32' }, () =>
+        scheduleInboxRefresh()
+      )
+      w.on('error', () => {})
+      watchers.push(w)
+    } catch {}
+  }
+}
+
+// ---------- Windows Explorer right-click menu ----------
+function runReg(args) {
+  return new Promise((resolve, reject) => {
+    execFile('reg.exe', args, { windowsHide: true }, (err, stdout, stderr) =>
+      err ? reject(Error(stderr || err.message)) : resolve(stdout)
+    )
+  })
+}
+async function contextMenuStatus() {
+  if (process.platform !== 'win32') return { supported: false, enabled: false }
+  try {
+    await runReg(['query', 'HKCU\\Software\\Classes\\SystemFileAssociations\\.mp4\\shell\\Gullp'])
+    return { supported: true, enabled: true }
+  } catch {
+    return { supported: true, enabled: false }
+  }
+}
+async function setContextMenu(enabled) {
+  if (process.platform !== 'win32') return { supported: false, enabled: false }
+  const exe = process.execPath
+  const cmd = app.isPackaged ? `"${exe}" "%1"` : `"${exe}" "${path.resolve(__dirname, '..')}" "%1"`
+  const iconPath = app.isPackaged ? exe : path.join(__dirname, '../assets/icon.png')
+  for (const ext of videoExts) {
+    const key = `HKCU\\Software\\Classes\\SystemFileAssociations\\.${ext}\\shell\\Gullp`
+    if (enabled) {
+      await runReg(['add', key, '/ve', '/d', 'Compress with Gullp!', '/f'])
+      await runReg(['add', key, '/v', 'Icon', '/d', iconPath, '/f'])
+      await runReg(['add', key + '\\command', '/ve', '/d', cmd, '/f'])
+    } else {
+      await runReg(['delete', key, '/f']).catch(() => {})
+    }
+  }
+  return contextMenuStatus()
+}
+
+// ---------- Clipboard file copy ----------
+function copyFileToClipboard(file) {
+  return new Promise((resolve, reject) => {
+    if (process.platform === 'win32') {
+      execFile(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-Command', 'Set-Clipboard -LiteralPath $env:GULLP_CLIP_FILE'],
+        { env: { ...process.env, GULLP_CLIP_FILE: file }, windowsHide: true },
+        (err) => (err ? reject(err) : resolve(true))
+      )
+    } else if (mac) {
+      execFile(
+        'osascript',
+        ['-e', `set the clipboard to POSIX file "${file.replace(/"/g, '\\"')}"`],
+        (err) => (err ? reject(err) : resolve(true))
+      )
+    } else {
+      resolve(false)
+    }
+  })
+}
+
+// ---------- Notifications ----------
+function notifyDone(title, body, enabled) {
+  if (enabled === false || !Notification.isSupported()) return
+  if (win && !win.isDestroyed() && win.isFocused() && !win.isMinimized()) return
+  try {
+    const n = new Notification({
+      title,
+      body,
+      icon: path.join(__dirname, '../assets/icon.png'),
+    })
+    n.on('click', () => {
+      if (!win || win.isDestroyed()) return
+      if (win.isMinimized()) win.restore()
+      win.focus()
+    })
+    n.show()
+  } catch {}
+}
+
+// ---------- Whisper models & cache ----------
+function modelInfoSync(id) {
+  const def = srt.captionModels[id]
+  const file = modelPath(id)
+  try {
+    const st = fs.statSync(file)
+    return { id, ready: st.size >= def.minBytes, bytes: st.size, size: def.size }
+  } catch {
+    return { id, ready: false, bytes: 0, size: def.size }
+  }
+}
+function captionStatusSync() {
+  const tiny = modelInfoSync('tiny')
+  const base = modelInfoSync('base')
+  const preferred = readConfig().captionModel === 'base' ? 'base' : 'tiny'
+  const active =
+    preferred === 'base' && base.ready ? 'base' : tiny.ready ? 'tiny' : base.ready ? 'base' : preferred
+  const activeInfo = active === 'base' ? base : tiny
+  return {
+    ready: tiny.ready || base.ready,
+    active,
+    bytes: activeInfo.bytes,
+    size: activeInfo.size,
+    models: { tiny, base },
+  }
+}
+function captionCacheKey(edit, modelId) {
+  const p = planMod.plan(current.source, edit)
+  const spansKey = p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(',')
+  const lang = edit?.captionSettings?.language || 'auto'
+  return `${current.file}|${spansKey}|${p.speed}|${p.tracks.join(',')}|${+!!edit.denoise}|${lang}|${modelId}`
+}
+async function ensureCaptions(signal, report, edit, force = false) {
+  const st = captionStatusSync()
+  if (!st.ready) throw Error('Download a speech model in Settings or turn off auto captions.')
+  const key = captionCacheKey(edit, st.active)
+  if (!force && captionCache.has(key)) {
+    return { cues: captionCache.get(key), cached: true, key, model: st.active }
+  }
+  const def = srt.captionModels[st.active]
+  const cues = await engine.transcribeCues(
+    current.file,
+    current.source,
+    edit,
+    modelPath(st.active),
+    signal,
+    report,
+    def.label
+  )
+  captionCache.set(key, cues)
+  return { cues, cached: false, key, model: st.active }
+}
+
+function downloadFile(fileUrl, dest, fallbackSize, signal, onProgress, redirects = 5) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(fileUrl, { signal }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume()
+        const nextUrl = new URL(res.headers.location, fileUrl).href
+        downloadFile(nextUrl, dest, fallbackSize, signal, onProgress, redirects - 1).then(resolve, reject)
+        return
+      }
+      if (res.statusCode !== 200) {
+        res.resume()
+        reject(Error(`Download failed (HTTP ${res.statusCode}).`))
+        return
+      }
+      const total = Number(res.headers['content-length']) || fallbackSize
+      let received = 0
+      res.on('data', (chunk) => {
+        received += chunk.length
+        onProgress(received, total)
+      })
+      pipeline(res, fs.createWriteStream(dest), { signal }).then(resolve, reject)
+    })
+    req.on('error', reject)
+  })
+}
+
+// ---------- IPC Handlers ----------
+handler('status', (refresh) => getStatus(refresh))
+// Hardware detection takes a few seconds, so it arrives separately from the FFmpeg check.
+handler('devices', async () => ((await getStatus()).ready ? engine.detect() : {}))
+handler('cancel', () => job?.abort())
+handler('reset', () => {
+  if (!job) return clear()
+})
+handler('reveal', (file) => {
+  const target = file || saved
+  if (target && fs.existsSync(target)) shell.showItemInFolder(target)
+})
+handler('getConfig', () => readConfig())
+handler('setConfig', (patch) => {
+  const allowed = {}
+  if (typeof patch?.dark === 'boolean') {
+    allowed.dark = patch.dark
+    win.setBackgroundColor(windowSurface(patch.dark))
+    if (!mac) win.setTitleBarOverlay(overlay(patch.dark))
+  }
+  if (typeof patch?.lastTarget === 'number' && Number.isFinite(patch.lastTarget))
+    allowed.lastTarget = patch.lastTarget
+  if (typeof patch?.lastSaveDir === 'string') allowed.lastSaveDir = patch.lastSaveDir
+  if (patch?.captionModel === 'tiny' || patch?.captionModel === 'base')
+    allowed.captionModel = patch.captionModel
+  return writeConfig(allowed)
+})
+handler('inbox', () => scanInbox())
+handler('contextMenu', () => contextMenuStatus())
+handler('setContextMenu', (enabled) => setContextMenu(!!enabled))
+handler('captionStatus', () => captionStatusSync())
+handler('setCaptionModel', async (id) => {
+  if (id === 'tiny' || id === 'base') await writeConfig({ captionModel: id })
+  return captionStatusSync()
+})
+handler('removeCaptions', async (id) => {
+  const target = id === 'base' || id === 'tiny' ? id : captionStatusSync().active
+  await fsp.rm(modelPath(target), { force: true }).catch(() => {})
+  return captionStatusSync()
+})
+task('downloadCaptions', async (signal, report, id = 'tiny') => {
+  const modelId = id === 'base' ? 'base' : 'tiny'
+  const def = srt.captionModels[modelId]
+  const dest = modelPath(modelId)
+  await fsp.mkdir(path.dirname(dest), { recursive: true })
+  const partial = dest + '.' + randomUUID() + '.tmp'
+  const totalMb = Math.round(def.size / 1e6)
+  try {
+    report(`Downloading ${def.label}`, 0, `0 MB / ${totalMb} MB`)
+    await downloadFile(def.url, partial, def.size, signal, (received, total) => {
+      const rMb = (received / 1e6).toFixed(1)
+      const tMb = Math.round(total / 1e6)
+      report(`Downloading ${def.label}`, received / total, `${rMb} MB / ${tMb} MB`)
+    })
+    const st = await fsp.stat(partial)
+    if (st.size < def.minBytes) throw Error('Downloaded speech model looks incomplete. Try again.')
+    await fsp.rename(partial, dest)
+    await writeConfig({ captionModel: modelId })
+    return captionStatusSync()
+  } catch (e) {
+    await fsp.rm(partial, { force: true }).catch(() => {})
+    throw e
+  }
+})
+task('transcribe', (signal, report, edit, force = false) => ensureCaptions(signal, report, edit, !!force))
+handler('saveSrt', async (cues) => {
+  if (!current || !Array.isArray(cues)) return
+  const content = srt.formatSrt(cues)
+  if (!content) throw Error('Add at least one caption line before saving.')
+  const baseName = path.parse(current.file).name + '.srt'
+  const { filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(defaultSaveDir(), baseName),
+    filters: [{ name: 'SubRip subtitles', extensions: ['srt'] }],
+  })
+  if (!filePath) return
+  const dest = filePath.toLowerCase().endsWith('.srt') ? filePath : filePath + '.srt'
+  await fsp.writeFile(dest, content, 'utf8')
+  await writeConfig({ lastSaveDir: path.dirname(dest) }).catch(() => {})
+  return dest
+})
+handler('choose', async () => {
+  const result = await dialog.showOpenDialog(win, {
+    properties: ['openFile'],
+    filters: [
+      { name: 'Videos', extensions: videoExts },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  })
+  return result.filePaths[0]
+})
+handler('waveform', (track = 0, bins = 400) => {
+  if (!current) return []
+  return engine.waveform(current.file, current.source, undefined, track, bins).catch(() => [])
+})
+task('load', async (signal, report, file) => {
+  if (!file) file = path.join(__dirname, '../assets/Flower.mp4')
+  report('Checking your video', 0)
+  const source = await engine.probe(file, signal)
+  const dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'gullp-'))
+  try {
+    let playback = file
+    if (source.proxy || source.hdr) {
+      playback = path.join(dir, 'playback.mp4')
+      await engine.proxy(file, source, playback, signal, report)
+    }
+    signal.throwIfAborted()
+    await clear()
+    scratch = dir
+    current = { file, source }
+    return { ...source, url: url(playback) }
+  } catch (e) {
+    await fsp.rm(dir, { recursive: true, force: true, maxRetries: 4 }).catch(() => {})
+    throw e
+  }
+})
+task('proxy', async (signal, report) => {
+  const output = path.join(scratch, 'fallback.mp4')
+  await engine.proxy(current.file, current.source, output, signal, report, true)
+  return url(output)
+})
+task('playable', async (signal, report, src) => {
+  const file = media.get(new URL(src).pathname.slice(1))
+  if (!file || !inside(file)) throw Error('That video is no longer available.')
+  const output = path.join(scratch, randomUUID() + '-playback.mp4')
+  await engine.playable(file, output, signal, report)
+  return url(output)
+})
+task('scan', (signal, report, track) => engine.scan(current.file, current.source, signal, report, track))
+task('highlights', (signal, report, track) =>
+  engine.highlights(current.file, current.source, signal, report, track)
+)
+task('encode', async (signal, report, edit, position) => {
+  const ext = engine.extension(edit.codec)
+  // Full exports get a readable name, because dragging into Discord uses it as the attachment name.
+  const folder = path.join(scratch, randomUUID())
+  await fsp.mkdir(folder)
+  const output =
+    position == null
+      ? path.join(folder, path.parse(current.file).name + '-gullp.' + ext)
+      : path.join(folder, 'preview.' + ext)
+  try {
+    let captionCues = Array.isArray(edit.captionCues) ? edit.captionCues : undefined
+    let captionKey
+    if (edit.captions && current.source.audio && !captionCues) {
+      const st = captionStatusSync()
+      if (!st.ready) throw Error('Download a speech model in Settings or turn off auto captions.')
+      const ensured = await ensureCaptions(signal, report, edit, false)
+      captionCues = ensured.cues
+      captionKey = ensured.key
+    }
+    const result = await engine.encode(current.file, current.source, edit, output, position, signal, report, {
+      captionCues,
+    })
+    // A GIF image has no seek/play controls. Decode the actual GIF into a
+    // seekable comparison copy so both sides follow the same clock.
+    let playback = output
+    if (position != null && ext === 'gif') {
+      playback = path.join(folder, 'comparison.mp4')
+      await engine.playable(output, playback, signal, report, result.duration)
+    }
+    let thumb
+    let id
+    if (position == null) {
+      id = randomUUID()
+      if (ext !== 'gif') {
+        const image = path.join(folder, 'thumb.jpg')
+        thumb = await engine.thumbnail(output, result.duration, image).then(
+          () => url(image),
+          () => undefined
+        )
+      }
+      signal.throwIfAborted()
+      finished = output
+      saved = undefined
+      outputs.clear()
+      outputs.set(id, {
+        file: output,
+        thumb: ext === 'gif' ? output : path.join(folder, 'thumb.jpg'),
+        name: path.basename(output),
+        ext,
+      })
+      const sizeText =
+        result.bytes < 1e6 ? Math.round(result.bytes / 1000) + ' KB' : (result.bytes / 1e6).toFixed(2) + ' MB'
+      notifyDone('Gullp! finished compressing', `${path.basename(output)} · ${sizeText}`, edit.notify)
+    }
+    return {
+      ...result,
+      id,
+      url: url(playback),
+      name: path.basename(output),
+      ext,
+      thumb: thumb || (ext === 'gif' && position == null ? url(output) : undefined),
+      captionCues,
+      captionKey,
+    }
+  } catch (e) {
+    await fsp.rm(folder, { recursive: true, force: true }).catch(() => {})
+    throw e
+  }
+})
+task('encodeSplit', async (signal, report, edit, parts) => {
+  const total = Math.max(2, Math.min(12, Math.round(parts)))
+  const ext = engine.extension(edit.codec)
+  const baseName = path.parse(current.file).name
+  let captionCues = Array.isArray(edit.captionCues) ? edit.captionCues : undefined
+  if (edit.captions && current.source.audio && !captionCues) {
+    const ensured = await ensureCaptions(signal, report, edit, false)
+    captionCues = ensured.cues
+  }
+  const results = []
+  // Keep the previous export usable until all new parts have finished.
+  const staged = new Map()
+  const folders = []
+  try {
+    for (let i = 0; i < total; i++) {
+      const folder = path.join(scratch, randomUUID())
+      await fsp.mkdir(folder)
+      folders.push(folder)
+      const output = path.join(folder, `${baseName}-part${i + 1}.${ext}`)
+      const partReport = (label, value, detail) =>
+        report(label, (i + value) / total, detail || `Part ${i + 1} of ${total}`)
+      const result = await engine.encode(
+        current.file,
+        current.source,
+        edit,
+        output,
+        null,
+        signal,
+        partReport,
+        {
+          part: { index: i, total },
+          captionCues,
+        }
+      )
+      const id = randomUUID()
+      const image = path.join(folder, 'thumb.jpg')
+      const thumb = await engine.thumbnail(output, result.duration, image).then(
+        () => url(image),
+        () => undefined
+      )
+      staged.set(id, { file: output, thumb: image, name: path.basename(output), ext })
+      results.push({
+        ...result,
+        id,
+        url: url(output),
+        name: path.basename(output),
+        ext,
+        thumb,
+        part: { index: i + 1, total },
+      })
+      signal.throwIfAborted()
+    }
+  } catch (e) {
+    for (const [id, file] of media) if (folders.includes(path.dirname(file))) media.delete(id)
+    await Promise.allSettled(folders.map((folder) => fsp.rm(folder, { recursive: true, force: true })))
+    throw e
+  }
+  outputs.clear()
+  for (const [id, item] of staged) outputs.set(id, item)
+  finished = staged.get(results[0].id).file
+  saved = undefined
+  notifyDone('Gullp! finished splitting', `${total} parts ready for ${baseName}`, edit.notify)
+  return results
+})
+handler('discard', async (src) => {
+  const key = new URL(src).pathname.slice(1)
+  const file = media.get(key)
+  if (!file || !inside(file) || file === current?.file) return
+  media.delete(key)
+  if (file === finished) finished = undefined
+  for (const [id, item] of outputs.entries()) {
+    if (item.file === file) outputs.delete(id)
+  }
+  const folder = path.dirname(file)
+  if (folder !== scratch) {
+    for (const [id, other] of media) if (path.dirname(other) === folder) media.delete(id)
+  }
+  await fsp
+    .rm(folder === scratch ? file : folder, { recursive: true, force: true, maxRetries: 3 })
+    .catch(() => {})
+})
+function defaultSaveDir() {
+  const last = readConfig().lastSaveDir
+  if (last) {
+    try {
+      if (fs.statSync(last).isDirectory()) return last
+    } catch {}
+  }
+  return app.getPath('videos')
+}
+handler('save', async (id) => {
+  const item =
+    (id && outputs.get(id)) ||
+    (finished
+      ? { file: finished, name: path.basename(finished), ext: path.extname(finished).slice(1) }
+      : null)
+  if (!item) return
+  const ext = item.ext
+  const { filePath } = await dialog.showSaveDialog(win, {
+    defaultPath: path.join(defaultSaveDir(), item.name),
+    filters: [{ name: ext.toUpperCase() + ' file', extensions: [ext] }],
+  })
+  if (!filePath) return
+  const dest = filePath.toLowerCase().endsWith('.' + ext) ? filePath : filePath + '.' + ext
+  if (dest !== filePath && fs.existsSync(dest))
+    throw Error(`That ${ext.toUpperCase()} already exists. Choose another filename.`)
+  if (path.resolve(dest).toLowerCase() === path.resolve(current.file).toLowerCase())
+    throw Error('Choose a new filename to preserve the original.')
+  // Copy to a sibling before replacing a confirmed destination.
+  const partial = dest + '.' + randomUUID() + '.tmp'
+  try {
+    await fsp.copyFile(item.file, partial, fs.constants.COPYFILE_EXCL)
+    await fsp.rename(partial, dest)
+  } finally {
+    await fsp.rm(partial, { force: true }).catch(() => {})
+  }
+  if (!id) saved = dest
+  await writeConfig({ lastSaveDir: path.dirname(dest) }).catch(() => {})
+  return dest
+})
+handler('saveAll', async () => {
+  const items = [...outputs.values()]
+  if (!items.length) return
+  const result = await dialog.showOpenDialog(win, {
+    defaultPath: defaultSaveDir(),
+    properties: ['openDirectory', 'createDirectory'],
+    title: 'Choose folder for split clips',
+  })
+  const dir = result.filePaths[0]
+  if (!dir) return
+  // The folder picker never asks for overwrite confirmation.
+  const destinations = items.map((item) => path.join(dir, item.name))
+  const conflict = destinations.find((dest) => fs.existsSync(dest))
+  if (conflict) throw Error(path.basename(conflict) + ' already exists. Choose another folder.')
+  for (const [index, item] of items.entries()) {
+    await fsp.copyFile(item.file, destinations[index], fs.constants.COPYFILE_EXCL)
+  }
+  await writeConfig({ lastSaveDir: dir }).catch(() => {})
+  return dir
+})
+handler('copy', async (id) => {
+  const item = (id && outputs.get(id)) || (finished ? { file: saved || finished } : null)
+  if (!item?.file || !fs.existsSync(item.file)) return false
+  return copyFileToClipboard(item.file)
+})
+// Drag the finished file out of the window, for example into a Discord message.
+ipcMain.on('drag', (event, id) => {
+  const item = id && outputs.get(id)
+  const file = item?.file || saved || finished
+  if (!trusted(event) || !file || !fs.existsSync(file)) return
+  const thumb = item?.thumb || path.join(path.dirname(finished || file), 'thumb.jpg')
+  let icon = fs.existsSync(thumb) ? nativeImage.createFromPath(thumb) : nativeImage.createEmpty()
+  if (icon.isEmpty()) icon = nativeImage.createFromPath(path.join(__dirname, '../assets/icon.png'))
+  else icon = icon.resize({ width: 120 })
+  event.sender.startDrag({ file, icon })
+})
+
+app.whenReady().then(async () => {
+  if (!gotLock) return
+  pendingOpenFile = extractVideoArg(process.argv)
+  engine = await import('./engine.mjs')
+  srt = await import('./srt.mjs')
+  planMod = await import('./plan.mjs')
+  status = locate()
+  protocol.handle('gull', serve)
+  win = new BrowserWindow({
+    width: 1220,
+    height: 845,
+    minWidth: 920,
+    minHeight: 680,
+    show: false,
+    title: 'Gullp!',
+    backgroundColor: windowSurface(readConfig().dark),
+    autoHideMenuBar: true,
+    icon: path.join(__dirname, '../assets/icon.png'),
+    ...(mac
+      ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 18, y: 18 } }
+      : {
+          titleBarStyle: 'hidden',
+          titleBarOverlay: overlay(readConfig().dark),
+        }),
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      // Lets the editor switch between a video's audio tracks.
+      enableBlinkFeatures: 'AudioVideoTracks',
+    },
+  })
+  if (!mac) win.setMenu(null)
+  // macOS needs an app menu for copy and paste. Leave out Undo and Redo so Cmd+Z reaches the editor.
+  else
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        {
+          label: 'Edit',
+          submenu: [{ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }],
+        },
+        { role: 'windowMenu' },
+      ])
+    )
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+  win.webContents.session.setPermissionRequestHandler((_w, _p, callback) => callback(false))
+  win.on('focus', () => scheduleInboxRefresh())
+  startInboxWatchers()
+  await win.loadFile(index)
+})
+// Wait for React to install its listener before delivering an Explorer launch.
+ipcMain.on('open-ready', (event) => {
+  if (!trusted(event)) return
+  if (!win.isVisible()) win.show()
+  if (pendingOpenFile) {
+    const file = pendingOpenFile
+    pendingOpenFile = undefined
+    win.webContents.send('open-file', file)
+  }
+})
+app.on('window-all-closed', () => app.quit())
+// Direct app.quit() skips window-all-closed. Wait for file handles and jobs in either case.
+app.once('will-quit', async (event) => {
+  for (const w of watchers.splice(0)) {
+    try {
+      w.close()
+    } catch {}
+  }
+  // An idle app has no file handles to drain. Let Electron finish this quit event.
+  if (!job && !scratch && pending.size === 0) return
+  event.preventDefault()
+  job?.abort()
+  await Promise.allSettled(pending)
+  await clear()
+  setImmediate(() => app.quit())
+})

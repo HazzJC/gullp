@@ -1,0 +1,98 @@
+const fs = require('node:fs')
+const path = require('node:path')
+const { Resvg } = require('@resvg/resvg-js')
+const { NtExecutable, NtExecutableResource, Resource, Data } = require('resedit')
+const pngToIco = require('png-to-ico').default
+
+// FFmpeg ships beside the app in resources/ffmpeg, where desktop/main.cjs looks first.
+async function bundleFFmpeg(resources) {
+  const { ensure } = await import('./ffmpeg.mjs')
+  const vendor = await ensure()
+  const dest = path.join(resources, 'ffmpeg')
+  fs.rmSync(dest, { recursive: true, force: true })
+  fs.cpSync(vendor, dest, { recursive: true, filter: (file) => path.basename(file) !== 'build.json' })
+}
+
+const appFiles = ['desktop', 'dist', 'assets', 'package.json']
+
+// Unsigned and untested: a starting point for the Mac build. Run it on a Mac.
+async function buildMac() {
+  const bundle = path.resolve('release/Gullp.app')
+  fs.rmSync(bundle, { recursive: true, force: true })
+  fs.cpSync(path.join(path.dirname(require('electron')), '../..'), bundle, {
+    recursive: true,
+    verbatimSymlinks: true,
+  })
+  const resources = path.join(bundle, 'Contents/Resources')
+  fs.rmSync(path.join(resources, 'default_app.asar'), { force: true })
+  const dest = path.join(resources, 'app')
+  fs.mkdirSync(dest, { recursive: true })
+  for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
+  await bundleFFmpeg(resources)
+  const plist = path.join(bundle, 'Contents/Info.plist')
+  fs.writeFileSync(
+    plist,
+    fs
+      .readFileSync(plist, 'utf8')
+      .replace(/(<key>CFBundleName<\/key>\s*<string>)[^<]*/, '$1Gullp!')
+      .replace(/(<key>CFBundleDisplayName<\/key>\s*<string>)[^<]*/, '$1Gullp!')
+      .replace(/(<key>CFBundleIdentifier<\/key>\s*<string>)[^<]*/, '$1app.gullp')
+  )
+  console.log('Built ' + bundle)
+}
+
+async function build() {
+  if (process.platform === 'darwin') return buildMac()
+  if (process.platform !== 'win32') throw Error('Build Gullp! on Windows or macOS.')
+  const output = path.resolve('release/Gullp')
+  const runtime = path.dirname(require('electron'))
+  const dest = path.join(output, 'resources/app')
+  const compiled = path.join(dest, 'dist')
+  if (
+    fs.existsSync(compiled) &&
+    fs.realpathSync(compiled) === path.resolve('release/Gullp/resources/app/dist')
+  )
+    fs.rmSync(compiled, { recursive: true, force: true })
+  fs.cpSync(runtime, output, {
+    recursive: true,
+    filter: (file) => !['electron.exe', 'default_app.asar'].includes(path.basename(file)),
+  })
+  fs.mkdirSync(dest, { recursive: true })
+  for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
+  await bundleFFmpeg(path.join(output, 'resources'))
+  const png = new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: 256 } })
+    .render()
+    .asPng()
+  fs.writeFileSync(path.join(dest, 'assets/icon.png'), png)
+  const ico = Data.IconFile.from(await pngToIco(png))
+  const exe = NtExecutable.from(fs.readFileSync(require('electron')), { ignoreCert: true })
+  const resources = NtExecutableResource.from(exe)
+  const group = Resource.IconGroupEntry.fromEntries(resources.entries)[0]
+  Resource.IconGroupEntry.replaceIconsForResource(
+    resources.entries,
+    group.id,
+    group.lang,
+    ico.icons.map((icon) => icon.data)
+  )
+  const info = Resource.VersionInfo.fromEntries(resources.entries)[0]
+  info.setFileVersion(1, 0, 0, 0, 1033)
+  info.setProductVersion(1, 0, 0, 0, 1033)
+  info.setStringValues(
+    { lang: 1033, codepage: 1200 },
+    {
+      FileDescription: 'Gullp!',
+      ProductName: 'Gullp!',
+      OriginalFilename: 'Gullp.exe',
+      InternalName: 'Gullp!',
+    }
+  )
+  info.outputToResourceEntries(resources.entries)
+  resources.outputResource(exe)
+  const file = path.join(output, 'Gullp.exe')
+  fs.writeFileSync(file, Buffer.from(exe.generate()))
+  console.log('Built ' + file)
+}
+build().catch((error) => {
+  console.error(error)
+  process.exitCode = 1
+})

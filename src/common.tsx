@@ -1,0 +1,154 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+import { CheckCircle2, X } from 'lucide-react'
+
+export function Modal({
+  title,
+  children,
+  close,
+  wide = false,
+}: {
+  title: string
+  children: ReactNode
+  close?: () => void
+  wide?: boolean
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    ref.current?.showModal()
+  }, [])
+  return (
+    <dialog
+      ref={ref}
+      className={wide ? 'wide' : ''}
+      onCancel={(e) => {
+        e.preventDefault()
+        close?.()
+      }}
+      aria-label={title}
+    >
+      <div className="dialogTop">
+        <h2>{title}</h2>
+        {close && (
+          <button className="icon" title="Close" onClick={close}>
+            <X />
+          </button>
+        )}
+      </div>
+      {children}
+    </dialog>
+  )
+}
+
+export function Confirm({
+  title,
+  message,
+  action,
+  keep = 'Keep editing',
+  close,
+  confirm,
+}: {
+  title: string
+  message: string
+  action: string
+  keep?: string
+  close: () => void
+  confirm: () => void
+}) {
+  return (
+    <Modal title={title} close={close}>
+      <p className="note">{message}</p>
+      <div className="confirmActions">
+        <button className="secondary" onClick={close} autoFocus>
+          {keep}
+        </button>
+        <button className="primary" onClick={confirm}>
+          {action}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
+export type Notice = { id: number; message: string; undo?: () => void }
+export function Toast({ notice, done }: { notice: Notice; done: () => void }) {
+  useEffect(() => {
+    const timer = setTimeout(done, 6000)
+    return () => clearTimeout(timer)
+  }, [notice.id])
+  return (
+    <div className="toast" role="status">
+      {notice.message}
+      {notice.undo && (
+        <button
+          onClick={() => {
+            notice.undo?.()
+            done()
+          }}
+        >
+          Undo
+        </button>
+      )}
+    </div>
+  )
+}
+
+export function Targets({
+  value,
+  change,
+  mini = false,
+}: {
+  value: number
+  change: (n: number) => void
+  mini?: boolean
+}) {
+  const custom = ![10, 50, 500].includes(value)
+  const input = useRef<HTMLInputElement>(null)
+  // Undo, redo and restored preferences also change the field outside typing.
+  useEffect(() => {
+    if (input.current && document.activeElement !== input.current) {
+      input.current.value = custom && value ? String(value) : ''
+    }
+  }, [custom, value])
+  return (
+    <div className={'targets ' + (mini ? 'mini' : '')}>
+      <div className="targetTitle">
+        <div>
+          <h2>Target size</h2>
+          {!mini && <small>Choose a limit for Discord</small>}
+        </div>
+      </div>
+      <div className="presetRow">
+        {[10, 50, 500].map((n, i) => (
+          <button
+            key={n}
+            className={'preset ' + (value === n ? 'active' : '')}
+            aria-pressed={value === n}
+            onClick={() => {
+              change(n)
+              if (input.current) input.current.value = ''
+            }}
+          >
+            <span>{n} MB</span>
+            {!mini && <small>{['Discord Free', 'Nitro Basic', 'Nitro'][i]}</small>}
+            {!mini && value === n && <CheckCircle2 size={19} />}
+          </button>
+        ))}
+        <label className={'preset custom ' + (custom ? 'active' : '')}>
+          <input
+            ref={input}
+            type="number"
+            min=".1"
+            step=".1"
+            max="100000"
+            placeholder="Custom"
+            title="Custom size in MB"
+            aria-label="Custom size in MB"
+            defaultValue={custom ? value : ''}
+            onChange={(e) => change(+e.target.value)}
+          />
+          <span>MB</span>
+        </label>
+      </div>
+    </div>
+  )
+}
