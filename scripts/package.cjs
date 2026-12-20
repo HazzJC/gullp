@@ -81,8 +81,8 @@ async function build() {
     ico.icons.map((icon) => icon.data)
   )
   const info = Resource.VersionInfo.fromEntries(resources.entries)[0]
-  info.setFileVersion(1, 0, 0, 0, 1033)
-  info.setProductVersion(1, 0, 0, 0, 1033)
+  info.setFileVersion(1, 0, 1, 0, 1033)
+  info.setProductVersion(1, 0, 1, 0, 1033)
   info.setStringValues(
     { lang: 1033, codepage: 1200 },
     {

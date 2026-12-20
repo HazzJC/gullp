@@ -558,7 +558,7 @@ task('load', async (signal, report, file) => {
   const dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'gullp-'))
   try {
     let playback = file
-    if (source.proxy || source.hdr) {
+    if (source.proxy) {
       playback = path.join(dir, 'playback.mp4')
       await engine.proxy(file, source, playback, signal, report)
     }

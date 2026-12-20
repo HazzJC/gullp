@@ -21,11 +21,13 @@ const input = [
 const base = ['-hide_banner', '-nostdin', '-y', '-nostats', '-progress', 'pipe:1']
 const binaries = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
 let detected
+let detectedResult
 
 // Point the engine at bundled binaries. Names alone fall back to the PATH.
 export function configure(paths) {
   Object.assign(binaries, paths)
   detected = undefined
+  detectedResult = undefined
 }
 
 function run(binary, args, signal, progress) {
@@ -104,6 +106,7 @@ export function detect() {
       }
     })
     await Promise.all(lanes)
+    detectedResult = found
     return found
   })()
   return detected
@@ -113,7 +116,10 @@ function ratio(s, fallback) {
   const [a, b] = String(s).split(/[:/]/).map(Number)
   return a / b > 0 && Number.isFinite(a / b) ? a / b : fallback
 }
+const playableVideo = ['h264', 'hevc', 'vp8', 'vp9', 'av1']
+const playablePixFmts = ['yuv420p', 'yuvj420p', 'nv12', 'yuv420p10le', 'p010le']
 const playableAudio = ['aac', 'opus', 'vorbis', 'mp3']
+const mp4CopyAudio = ['aac', 'mp3', 'opus']
 export async function probe(file, signal) {
   const { stdout } = await run(
     'ffprobe',
@@ -150,12 +156,13 @@ export async function probe(file, signal) {
       channels: s.channels || 0,
       codec: s.codec_name,
     })),
-    canRemux: v.codec_name === 'h264' && v.pix_fmt === 'yuv420p',
+    canRemux: ['h264', 'hevc'].includes(v.codec_name) && playablePixFmts.includes(v.pix_fmt),
+    canCopyAudio: audios.every((a) => mp4CopyAudio.includes(a.codec_name)),
     proxy:
-      !['h264', 'vp8', 'vp9', 'av1'].includes(v.codec_name) ||
+      !playableVideo.includes(v.codec_name) ||
       !/\.(mp4|mov|m4v|webm)$/i.test(file) ||
       audios.some((a) => !playableAudio.includes(a.codec_name)) ||
-      v.pix_fmt !== 'yuv420p',
+      !playablePixFmts.includes(v.pix_fmt),
     hdr: ['smpte2084', 'arib-std-b67'].includes(v.color_transfer),
   }
 }
@@ -163,48 +170,69 @@ export async function probe(file, signal) {
 const toneMap =
   'zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,'
 // Keep every audio track so the editor can switch between them.
-const allAudio = ['-map', '0:a?', '-c:a', 'aac', '-ac', 2]
+const copyAllAudio = ['-map', '0:a?', '-c:a', 'copy']
+const encodeAllAudio = ['-map', '0:a?', '-c:a', 'aac', '-ac', 2]
+function proxyVideoOptions(encoder) {
+  if (encoder === 'h264_nvenc') return ['-c:v', encoder, '-preset', 'p1', '-rc', 'vbr', '-cq', 24, '-b:v', 0]
+  if (encoder === 'h264_amf')
+    return ['-c:v', encoder, '-quality', 'speed', '-rc', 'cqp', '-qp_i', 24, '-qp_p', 24]
+  if (encoder === 'h264_qsv') return ['-c:v', encoder, '-preset', 'veryfast', '-global_quality', 24]
+  if (encoder === 'h264_videotoolbox') return ['-c:v', encoder, '-b:v', '4000k']
+  if (encoder === 'h264_mf') return ['-c:v', encoder, '-hw_encoding', 1, '-b:v', '4000k']
+  return ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', 18]
+}
 export async function proxy(file, source, output, signal, report, forceEncode = false) {
-  // Keep the source video bitstream for H.264 in non-native containers.
-  if (source.canRemux && !source.hdr && !forceEncode) {
+  let audioArgs = source.canCopyAudio && !forceEncode ? copyAllAudio : encodeAllAudio
+  // Keep the source video bitstream for H.264/HEVC in non-native containers.
+  if (source.canRemux && !forceEncode) {
     try {
+      const videoTag = source.codec === 'hevc' ? ['-tag:v', 'hvc1'] : []
       await run(
         'ffmpeg',
-        [...base, ...input, '-i', file, '-map', '0:V:0', '-c:v', 'copy', ...allAudio, output],
+        [...base, ...input, '-i', file, '-map', '0:V:0', '-c:v', 'copy', ...videoTag, ...audioArgs, output],
         signal,
         (t) => report('Preparing playback', t / source.duration)
       )
       return
     } catch (error) {
       if (signal?.aborted) throw error
+      audioArgs = encodeAllAudio
     }
   }
-  await run(
-    'ffmpeg',
-    [
-      ...base,
-      ...input,
-      '-i',
-      file,
-      '-map',
-      '0:V:0',
-      '-vf',
-      (source.hdr ? toneMap : '') +
-        "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,format=yuv420p",
-      '-c:v',
-      'libx264',
-      '-preset',
-      'ultrafast',
-      '-crf',
-      18,
-      '-fpsmax',
-      30,
-      ...allAudio,
-      output,
-    ],
-    signal,
-    (t) => report('Preparing playback', t / source.duration)
-  )
+  const scaleFilter =
+    (source.hdr ? toneMap : '') +
+    "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+  const gpuDevice = detectedResult ? pickDevice('auto', 'h264', detectedResult) : 'cpu'
+  const encoders = gpuDevice !== 'cpu' ? [codecs.h264[gpuDevice], 'libx264'] : ['libx264']
+  for (let i = 0; i < encoders.length; i++) {
+    const encoder = encoders[i]
+    const fmt = pixelFormat(encoder)
+    try {
+      await run(
+        'ffmpeg',
+        [
+          ...base,
+          ...input,
+          '-i',
+          file,
+          '-map',
+          '0:V:0',
+          '-vf',
+          `${scaleFilter},format=${fmt}`,
+          ...proxyVideoOptions(encoder),
+          '-fpsmax',
+          30,
+          ...audioArgs,
+          output,
+        ],
+        signal,
+        (t) => report('Preparing playback', t / source.duration)
+      )
+      return
+    } catch (error) {
+      if (signal?.aborted || i === encoders.length - 1) throw error
+    }
+  }
 }
 
 // A near-lossless H.264 copy for players that cannot decode the export's codec.

@@ -569,3 +569,68 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
   )
   assert.ok(prevOut.bytes > 0 && !prevOut.captionsEmpty)
 })
+
+test('HEVC and full-range MP4 skip proxy; MKV remuxes video and audio without re-encoding', async (t) => {
+  const file = await fixture(t)
+  const hevcMp4 = file('hevc.mp4')
+  generate(
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=320x180:r=24:d=2',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=d=2',
+    '-c:v',
+    'libx265',
+    '-x265-params',
+    'log-level=error',
+    '-tag:v',
+    'hvc1',
+    '-c:a',
+    'aac',
+    hevcMp4
+  )
+  const hevcSource = await probe(hevcMp4)
+  assert.equal(hevcSource.codec, 'hevc')
+  assert.equal(hevcSource.proxy, false)
+  assert.equal(hevcSource.canRemux, true)
+  assert.equal(hevcSource.canCopyAudio, true)
+
+  const fullRangeMp4 = file('fullrange.mp4')
+  generate(
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=320x180:r=24:d=1.5',
+    '-pix_fmt',
+    'yuvj420p',
+    '-c:v',
+    'libx264',
+    '-preset',
+    'ultrafast',
+    fullRangeMp4
+  )
+  const fullRangeSource = await probe(fullRangeMp4)
+  assert.equal(fullRangeSource.proxy, false)
+
+  const hevcMkv = file('hevc.mkv')
+  generate('-i', hevcMp4, '-c', 'copy', hevcMkv)
+  const mkvSource = await probe(hevcMkv)
+  assert.equal(mkvSource.proxy, true)
+  assert.equal(mkvSource.canRemux, true)
+  assert.equal(mkvSource.canCopyAudio, true)
+
+  const remuxed = file('remuxed.mp4')
+  await proxy(hevcMkv, mkvSource, remuxed, undefined, ignore)
+  const remuxedProbe = await probe(remuxed)
+  assert.equal(remuxedProbe.codec, 'hevc')
+  assert.equal(remuxedProbe.audioTracks[0].codec, 'aac')
+
+  const forced = file('forced.mp4')
+  await proxy(hevcMp4, hevcSource, forced, undefined, ignore, true)
+  const forcedProbe = await probe(forced)
+  assert.equal(forcedProbe.codec, 'h264')
+  assert.equal(forcedProbe.audioTracks[0].codec, 'aac')
+})
