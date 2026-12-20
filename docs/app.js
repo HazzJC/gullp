@@ -59,11 +59,11 @@
       night: 'media/editor-night.png',
       alt: 'Gullp! video editor with timeline handles and live size estimate',
       title: 'Simple timeline with live size estimate',
-      desc: 'Trim the start and end, cut out up to 15 middle sections, or spot quiet and loud parts automatically while watching the estimated file size update live.',
+      desc: 'Trim the start and end, cut out up to 50 middle sections, or spot quiet and loud parts automatically while watching the estimated file size update live.',
       bullets: [
         'Start cut and End cut with full undo and redo (Ctrl+Z / Ctrl+Shift+Z)',
         'Find downtime spots silence or frozen video; Find highlights jumps to loud moments',
-        'Pick OBS audio tracks, adjust volume, even out loudness, and add Auto captions',
+        'Presets, quality mode, speeds from 0.5× to 4×, fades, audio track mixing and Auto captions',
       ],
     },
     compare: {
@@ -73,9 +73,9 @@
       title: 'See how it looks before exporting',
       desc: 'Preview creates a short 3, 5, 10, or 15 second test clip so you can check sharpness and quality before compressing the whole video.',
       bullets: [
-        'Drag the Before/After divider or hold B to peek at the original',
-        'Zoom in up to 8× and drag around to check small text and details',
-        'Shows a simple 0 to 100 quality score alongside the active encoder',
+        'Before is frame-matched to the preview, so it stays in sync through cuts and speed changes',
+        'Drag the divider, hold B to peek at the original, or step frame by frame with the arrow keys',
+        'Zoom in up to 8× and check the 0 to 100 quality score, which counts only compression',
       ],
     },
     export: {
@@ -87,7 +87,7 @@
       bullets: [
         'Drag the finished file card directly into any Discord channel or DM',
         'Click Copy to clipboard and paste with Ctrl+V, or save it to a folder',
-        'Split longer clips into multiple Discord-sized parts automatically',
+        'Split longer clips into Discord-sized parts, or batch compress several videos at once',
       ],
     },
     harbour: {
@@ -98,8 +98,8 @@
       desc: 'Drop any video onto the shore, open a file with Ctrl+O, or click Try a sample to test compression right away.',
       bullets: [
         'One-click presets for 10 MB, 50 MB, 500 MB, or any custom size',
-        'Clips inbox watches your recordings folder for new captures',
-        'Follows your system reduced-motion setting automatically',
+        'Clips inbox watches your recording folders; compress one new clip or all of them',
+        'Crabs, skipping fish, aurora nights and a seagull crew, with reduced motion respected',
       ],
     },
   }

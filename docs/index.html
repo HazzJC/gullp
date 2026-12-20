@@ -30,9 +30,10 @@
       <div class="wrap topbar-inner">
         <a class="brand" href="#">
           <img src="icon.svg" alt="Gullp! logo" />
-          Gullp<span>!</span>
+          <b>Gullp<span>!</span></b>
         </a>
         <nav class="nav" aria-label="Primary">
+          <a href="#new">What's new</a>
           <a href="#demo">Demo</a>
           <a href="#features">Features</a>
           <a href="#hardware">Formats</a>
@@ -70,7 +71,7 @@
           <div class="hero-head">
             <div class="eyebrow">
               <span class="eyebrow-dot" aria-hidden="true"></span>
-              Free Windows app · macOS in progress · Works offline
+              v1.1.0 · Free Windows app · macOS in progress · Works offline
             </div>
             <h1>Shrink videos to fit Discord, right on your PC.</h1>
             <p class="hero-sub">
@@ -79,7 +80,10 @@
               and drag the finished clip straight into chat.
             </p>
             <div class="hero-cta">
-              <a class="btn btn-primary" href="#demo">Watch the demo</a>
+              <a class="btn btn-primary" href="https://github.com/HazzJC/gullp/releases/latest" target="_blank" rel="noopener">
+                Download for Windows
+              </a>
+              <a class="btn btn-secondary" href="#demo">Watch the demo</a>
               <a
                 class="btn btn-secondary"
                 href="https://github.com/HazzJC/gullp"
@@ -88,7 +92,6 @@
               >
                 View on GitHub
               </a>
-              <a class="btn btn-secondary" href="#build">Build from source</a>
             </div>
           </div>
 
@@ -120,13 +123,69 @@
         </div>
       </section>
 
+      <section class="block" id="new">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>New in v1.1.0</h2>
+            <p>
+              Smarter automatic settings, faster exports, batch compression and a livelier harbour.
+              <a href="https://github.com/HazzJC/gullp/releases/tag/v1.1.0" target="_blank" rel="noopener">Read the full release notes</a>.
+            </p>
+          </div>
+          <div class="feat-grid">
+            <article class="feat-card">
+              <h3>Keeps clips that already fit</h3>
+              <p>
+                A clip under your limit with no crop, cuts or effects is copied untouched instead of
+                re-encoded: instant, and full quality.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>60 fps when it's worth it</h3>
+              <p>
+                Auto switches to smooth 60 fps whenever your size limit keeps the same resolution, so
+                short gameplay clips stay buttery.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Batch compress</h3>
+              <p>
+                Drop several videos at once, or press All on the inbox bar, and Gullp! compresses every
+                one with your current settings.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Presets and quality mode</h3>
+              <p>
+                One-click Balanced, Gameplay 60fps, Meme GIF and Voice clip presets, or aim for a quality
+                level instead of a file size.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>Faster, everywhere</h3>
+              <p>
+                MKV and other formats open instantly, clips with lots of cuts export up to 2.6× faster,
+                and 4K HDR is about 3× faster.
+              </p>
+            </article>
+            <article class="feat-card">
+              <h3>More editing</h3>
+              <p>
+                Cut up to 50 sections, change speed from 0.5× to 4×, add fades, and step frame by frame in
+                a perfectly synced before and after view.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
       <section class="block" id="demo">
         <div class="wrap">
           <div class="section-head">
             <h2>Drop, trim, compare, send.</h2>
             <p>
-              A real recording of Gullp! running on Windows: switching to night mode, loading a
-              clip, comparing before and after, and compressing it to size.
+              A real recording of Gullp! running on Windows: switching to night mode, opening the
+              sample clip, cropping it square, comparing before and after, and compressing it to size.
             </p>
           </div>
           <div class="demo-grid">
@@ -147,8 +206,8 @@
                 <div>
                   <h3>Pick a size limit</h3>
                   <p>
-                    Choose 10 MB, 50 MB, 500 MB, or type any custom size. Gullp! picks the best
-                    resolution and settings automatically.
+                    Choose 10 MB, 50 MB, 500 MB, or type any custom size. Gullp! picks the
+                    resolution, frame rate and bitrate for you, and keeps clips that already fit.
                   </p>
                 </div>
               </li>
@@ -157,8 +216,8 @@
                 <div>
                   <h3>Trim out the boring bits</h3>
                   <p>
-                    Shorten the ends, cut out middle sections, crop the frame, or let Find downtime
-                    and Find highlights point you to the best moments.
+                    Shorten the ends, cut up to 50 middle sections, crop the frame, or let Find
+                    downtime and Find highlights point you to the best moments.
                   </p>
                 </div>
               </li>
@@ -167,8 +226,8 @@
                 <div>
                   <h3>Check it and drag into Discord</h3>
                   <p>
-                    Preview a quick 5-second before and after comparison, then drag the finished
-                    file card straight into Discord or copy it to your clipboard.
+                    Preview a short, frame-matched before and after comparison, then drag the
+                    finished file card straight into Discord or copy it to your clipboard.
                   </p>
                 </div>
               </li>
@@ -232,7 +291,7 @@
               <h3>Always fits your limit</h3>
               <p>
                 Gullp! checks the finished file size every time and retries slightly smaller if a
-                clip ever comes out over the limit.
+                clip ever comes out over the limit. Spare room on GPU exports goes back into quality.
               </p>
             </article>
             <article class="feat-card">
@@ -243,17 +302,17 @@
               </p>
             </article>
             <article class="feat-card">
-              <h3>Clips folder inbox</h3>
+              <h3>Clips inbox</h3>
               <p>
-                Watch your recordings folder so your newest clips show up right at the top when you
-                open Gullp!.
+                Gullp! watches your Videos, OBS, ShadowPlay, Medal and SteelSeries folders (plus any you
+                add), so new clips show up at the top, ready to compress one by one or all at once.
               </p>
             </article>
             <article class="feat-card">
               <h3>Friendly shortcuts</h3>
               <p>
-                Step frame by frame with Shift+Arrows, set trim points with I and O, and hold B in
-                Compare to check the original.
+                Step frame by frame with Shift+Arrows, set trim points with I and O, and in Compare
+                hold B to check the original or use the arrow keys to step one frame.
               </p>
             </article>
           </div>
@@ -266,7 +325,8 @@
             <h2>Formats and graphics cards</h2>
             <p>
               You never have to touch these settings if you do not want to. Gullp! checks what your
-              PC supports on launch and uses your graphics card automatically for fast exports.
+              PC supports on launch and uses your graphics card automatically for fast exports. On
+              NVIDIA cards, heavy 1440p and 4K sources are decoded on the GPU too.
             </p>
           </div>
 
@@ -380,7 +440,8 @@ npm.cmd ci
 npm.cmd start        # build and open Gullp!
 npm.cmd test         # run engine tests
 npm.cmd run test:ui  # run desktop UI tests
-npm.cmd run package  # build Windows folder in release\Gullp</code></pre>
+npm.cmd run package  # build Windows folder in release\Gullp
+npm.cmd run capture  # refresh the screenshots and demo</code></pre>
             </div>
             <div class="notes-card">
               <h3>Packaging and credits</h3>
@@ -410,6 +471,8 @@ npm.cmd run package  # build Windows folder in release\Gullp</code></pre>
           <strong>Gullp!</strong> · Local video compression for Discord.
         </div>
         <div class="footer-links">
+          <a href="https://github.com/HazzJC/gullp/releases/latest" target="_blank" rel="noopener">Download</a>
+          <a href="https://github.com/HazzJC/gullp/releases/tag/v1.1.0" target="_blank" rel="noopener">Release notes</a>
           <a href="https://github.com/HazzJC/gullp" target="_blank" rel="noopener">
             GitHub
           </a>

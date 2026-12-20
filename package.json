@@ -10,7 +10,8 @@
     "test": "node --test tests/engine.test.mjs",
     "package": "npm run build && node scripts/package.cjs",
     "test:ui": "npm run build && node tests/desktop.cjs",
-    "ffmpeg": "node scripts/ffmpeg.mjs"
+    "ffmpeg": "node scripts/ffmpeg.mjs",
+    "capture": "npm run build && node scripts/capture.cjs"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

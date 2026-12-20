@@ -4,6 +4,8 @@
 
 Gullp! is a free Windows app that compresses videos to fit Discord's upload limits. It runs locally with FFmpeg bundled in. macOS support is in progress, and there's a [project page](https://hazzjc.github.io/gullp/) with a higher-res demo.
 
+**[Download the latest Windows build](https://github.com/HazzJC/gullp/releases/latest)** (v1.1.0, [release notes](https://github.com/HazzJC/gullp/releases/tag/v1.1.0)).
+
 ![Gullp! demo](docs/media/demo.gif)
 
 [Watch the full MP4](docs/media/demo.mp4)
@@ -11,13 +13,14 @@ Gullp! is a free Windows app that compresses videos to fit Discord's upload limi
 ## What it does
 
 - Fits clips to 10 MB, 50 MB, 500 MB, or a custom size. If an export lands slightly over the limit, it re-encodes a bit smaller automatically. A clip that already fits, with no crop, cuts or effects, is copied untouched in a second.
-- Trim the start and end, cut up to 50 middle sections, crop, change playback speed, add auto captions, or split a long recording into multiple parts.
+- Picks resolution, bitrate and frame rate for you, including smooth 60 fps when the budget allows. Or use a preset (Balanced, Gameplay 60fps, Meme GIF, Voice clip) or a quality level instead of a size.
+- Trim the start and end, cut up to 50 middle sections, crop, change speed from 0.5× to 4×, add fades and auto captions, or split a long recording into multiple parts.
 - Find downtime (quiet or frozen stretches) and Find highlights (loud moments) help you jump straight to the parts worth keeping.
 - Pick which audio tracks to keep, adjust their volume, mix them down, or normalize loudness. Useful for OBS and ShadowPlay clips that record game audio and your mic on separate tracks.
-- Render a short preview before committing to a full export. You can compare before and after with a divider slider, zoom in up to 8x, hold `B` to flash the original, and check the 0-100 quality score.
+- Render a short preview before committing to a full export. You can compare before and after with a divider slider, zoom in up to 8x, hold `B` to flash the original, step frame by frame, and check the 0-100 quality score. The Before side is frame-matched to the preview, so it stays in sync through cuts and speed changes.
 - Drag the finished clip into Discord, copy it to your clipboard (`Ctrl+V` into chat), or save it to a folder.
-- Point Gullp! at your recordings folder and new clips show up in an inbox bar when you open the app. Compress them one at a time, or all at once.
-- Switch between a day and night harbour theme with animated seagulls.
+- Point Gullp! at your recordings folders (OBS, ShadowPlay, Medal and SteelSeries are found automatically) and new clips show up in an inbox bar. Compress them one at a time, or all at once. You can also drop several videos to batch compress them.
+- Switch between a day and night harbour with animated seagulls, crabs, skipping fish and an aurora after dark.
 
 ## Screenshots
 
@@ -62,6 +65,7 @@ npm.cmd test               # engine tests
 npm.cmd run test:ui        # desktop UI tests
 npm.cmd run package        # build Windows folder in release\Gullp
 node tests/desktop.cjs --packaged
+npm.cmd run capture        # refresh README/site screenshots, banner and demo
 ```
 
 Download FFmpeg directly or for macOS:
@@ -78,7 +82,7 @@ blender -b --factory-startup -P scripts/crew.py -- wave sleep snip scan press sh
 node scripts/atlas.mjs
 ```
 
-A few useful editor shortcuts: `I` and `O` set start/end, `←`/`→` step 1 second (`Shift` for 1 frame), and holding `B` in Compare shows the original.
+A few useful editor shortcuts: `I` and `O` set start/end, `←`/`→` step 1 second (`Shift` for 1 frame), and in Compare, holding `B` shows the original while `←`/`→` step one frame.
 
 ## Codecs and hardware
 
