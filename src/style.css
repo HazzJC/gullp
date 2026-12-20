@@ -514,6 +514,7 @@ dialog {
   box-shadow: 0 22px 75px #0c2e4540;
   animation: enter 0.18s ease-out;
   outline: none;
+  app-region: no-drag;
 }
 dialog::backdrop {
   background: #102e4980;
@@ -521,6 +522,9 @@ dialog::backdrop {
 }
 body:has(dialog[open]) {
   overflow: hidden;
+}
+body:has(dialog[open]) header {
+  app-region: no-drag;
 }
 .row,
 .dialogTop {
@@ -867,4 +871,47 @@ dialog:has(.checkRow) .about {
   accent-color: var(--tide);
   margin: 0;
   flex-shrink: 0;
+}
+.inboxFoldersList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 4px;
+}
+.inboxFolderRow {
+  font-size: 13px;
+  gap: 8px;
+}
+.inboxFolderRow span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  color: #4f6d7b;
+}
+.whisperGpuRow {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.batchList {
+  max-height: 50vh;
+  overflow-y: auto;
+  margin-bottom: 14px;
+}
+.batchErrorRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: #fdf0ee;
+  color: #8f3529;
+  font-size: 13px;
+}
+.batchErrorRow small {
+  display: block;
+  opacity: 0.85;
 }

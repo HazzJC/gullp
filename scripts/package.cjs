@@ -4,6 +4,8 @@ const { Resvg } = require('@resvg/resvg-js')
 const sharp = require('sharp')
 const { NtExecutable, NtExecutableResource, Resource, Data } = require('resedit')
 const pngToIco = require('png-to-ico').default
+const pkg = require('../package.json')
+const appName = pkg.productName || 'Gullp!'
 
 // FFmpeg ships beside the app in resources/ffmpeg, where desktop/main.cjs looks first.
 async function bundleFFmpeg(resources) {
@@ -48,12 +50,7 @@ async function build() {
   const output = path.resolve('release/Gullp')
   const runtime = path.dirname(require('electron'))
   const dest = path.join(output, 'resources/app')
-  const compiled = path.join(dest, 'dist')
-  if (
-    fs.existsSync(compiled) &&
-    fs.realpathSync(compiled) === path.resolve('release/Gullp/resources/app/dist')
-  )
-    fs.rmSync(compiled, { recursive: true, force: true })
+  fs.rmSync(output, { recursive: true, force: true })
   fs.cpSync(runtime, output, {
     recursive: true,
     filter: (file) => !['electron.exe', 'default_app.asar'].includes(path.basename(file)),
@@ -81,15 +78,18 @@ async function build() {
     ico.icons.map((icon) => icon.data)
   )
   const info = Resource.VersionInfo.fromEntries(resources.entries)[0]
-  info.setFileVersion(1, 0, 1, 0, 1033)
-  info.setProductVersion(1, 0, 1, 0, 1033)
+  const [maj = 1, min = 0, pat = 0] = String(pkg.version || '1.0.0').split('.').map(Number)
+  info.setFileVersion(maj, min, pat, 0, 1033)
+  info.setProductVersion(maj, min, pat, 0, 1033)
   info.setStringValues(
     { lang: 1033, codepage: 1200 },
     {
-      FileDescription: 'Gullp!',
-      ProductName: 'Gullp!',
+      CompanyName: appName,
+      FileDescription: appName,
+      ProductName: appName,
       OriginalFilename: 'Gullp.exe',
-      InternalName: 'Gullp!',
+      InternalName: appName,
+      LegalCopyright: '',
     }
   )
   info.outputToResourceEntries(resources.entries)

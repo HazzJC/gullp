@@ -60,8 +60,7 @@
   }
   .homeCrew:before,
   .homeCrew .crewLeft:before,
-  .homeCrew .crewRight:before,
-  .successCrew:before {
+  .homeCrew .crewRight:before {
     background: radial-gradient(closest-side, #0c122f85, transparent);
   }
   .primary,
@@ -233,11 +232,20 @@
     background: #142943eb;
     border-color: var(--blue);
   }
-  .workshop:not(.compact) {
-    background: linear-gradient(#112746, #4e5081 72%, #265581 72%, #163252);
+  .presetChip {
+    background: var(--raised);
+    color: var(--ink);
+    border-color: var(--border);
   }
-  .workshop:not(.compact):before,
-  .workshop:not(.compact):after {
-    opacity: 0.22;
+  .presetChip:hover {
+    background: #2c4564;
+  }
+  .inboxFolderRow span,
+  .trackDenoise {
+    color: var(--muted);
+  }
+  .batchErrorRow {
+    background: #4e2629;
+    color: #ffb8a1;
   }
 }

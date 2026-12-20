@@ -18,6 +18,11 @@ import {
   RefreshCw,
   Sparkles,
   X,
+  FolderPlus,
+  Trash2,
+  FileVideo,
+  Check,
+  GripVertical,
 } from 'lucide-react'
 import '@fontsource-variable/dm-sans'
 import './style.css'
@@ -25,12 +30,15 @@ import icon from '../assets/icon.svg'
 import { codecs, devices, pickDevice } from '../desktop/plan.mjs'
 import { Shore } from './Gulls'
 import { HomeCrew, Processing, Worker } from './Crew'
-import { Confirm, Modal, Targets } from './common'
+import { Confirm, Modal, Targets, Toast, type Notice } from './common'
 import { Editor, type EditorState } from './Editor'
 import './theme.css'
 import {
   ago,
+  formatError,
   init,
+  mb,
+  time,
   defaultPrefs,
   type Source,
   type Work,
@@ -40,7 +48,9 @@ import {
   type Device,
   type InboxClip,
   type ModelStatus,
+  type Playback,
   type CaptionModelId,
+  type BatchResult,
 } from './model'
 
 const api = window.gull
@@ -51,6 +61,9 @@ function readPrefs(): Prefs {
     if (!Object.hasOwn(codecs, prefs.codec)) prefs.codec = defaultPrefs.codec
     if (!Object.hasOwn(devices, prefs.encoder)) prefs.encoder = 'auto'
     if (![3, 5, 10, 15].includes(prefs.sampleLength)) prefs.sampleLength = defaultPrefs.sampleLength
+    prefs.useMiB = !!prefs.useMiB
+    prefs.whisperGpu = !!prefs.whisperGpu
+    prefs.keepOriginal = prefs.keepOriginal !== false
     return prefs
   } catch {
     return defaultPrefs
@@ -58,14 +71,25 @@ function readPrefs(): Prefs {
 }
 function readSize(fallback?: number): number {
   try {
-    const saved = Number(localStorage.getItem('lastTarget') ?? fallback)
+    const raw = localStorage.getItem('lastTarget')
+    const saved = raw && raw.trim() ? Number(raw) : Number(fallback)
     return Number.isFinite(saved) && saved >= 0.1 && saved <= 100000 ? saved : 10
   } catch {
     return 10
   }
 }
 type Pending = { kind: 'close'; target: number } | { kind: 'replace'; file: string }
-function App({ initialDark, target }: { initialDark: boolean; target?: number }) {
+function App({
+  initialDark,
+  target,
+  initialInboxDirs,
+  initialDismissedClip,
+}: {
+  initialDark: boolean
+  target?: number
+  initialInboxDirs: string[]
+  initialDismissedClip: number
+}) {
   const [dark, setDark] = useState(initialDark)
   function toggleTheme() {
     document.documentElement.dataset.theme = dark ? 'light' : 'dark'
@@ -77,7 +101,23 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
   const [source, setSource] = useState<Source>()
   const [size, setSizeState] = useState(() => readSize(target))
   const [inbox, setInbox] = useState<InboxClip[]>([])
-  const [dismissedClip, setDismissedClip] = useState(0)
+  // Playback copies finish in the background. Listening here, from launch, means a fast remux can
+  // never report before the editor exists.
+  const [playback, setPlayback] = useState<Playback>()
+  useEffect(
+    () =>
+      api.onPlayback((id, state, value) =>
+        setPlayback((prev) => {
+          const base = prev?.id === id ? prev : { id, progress: 0 }
+          if (state === 'progress') return { ...base, progress: Number(value) || 0 }
+          if (state === 'ready') return { ...base, progress: 1, url: String(value) }
+          return { ...base, error: String(value) }
+        })
+      ),
+    []
+  )
+  const [inboxDirs, setInboxDirs] = useState<string[]>(initialInboxDirs)
+  const [dismissedClip, setDismissedClip] = useState(initialDismissedClip)
   const [contextMenu, setContextMenuState] = useState<{ supported: boolean; enabled: boolean }>({
     supported: false,
     enabled: false,
@@ -97,12 +137,16 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
   const [drag, setDrag] = useState(false)
   const [pending, setPending] = useState<Pending>()
   const [busy, setBusy] = useState<{ label: string; value: number; detail?: string }>()
+  const [batchResults, setBatchResults] = useState<BatchResult[]>()
+  const [batchSaved, setBatchSaved] = useState('')
+  const [batchCopiedId, setBatchCopiedId] = useState('')
+  const [notice, setNotice] = useState<Notice>()
   const editor = useRef<EditorState>({ dirty: '', target: size })
   const setSize = useCallback((next: number) => {
     setSizeState(next)
     if (Number.isFinite(next) && next >= 0.1 && next <= 100000) {
       localStorage.setItem('lastTarget', String(next))
-      void api.setConfig({ lastTarget: next })
+      void api.setConfig({ lastTarget: next }).catch(() => {})
     }
   }, [])
   const work: Work = useCallback(async <T,>(label: string, fn: () => Promise<T>) => {
@@ -110,7 +154,7 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
     try {
       return await fn()
     } catch (e) {
-      const message = String(e).split('Error: ').pop() || 'Please try again.'
+      const message = formatError(e)
       if (!message.includes('Cancelled')) setError(message)
     } finally {
       setBusy(undefined)
@@ -124,8 +168,8 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
     const found = await api.status(refresh)
     setStatus(found)
     if (found.ready) {
-      const devices = await api.devices()
-      setStatus((prev) => prev && { ...prev, devices })
+      const foundDevices = await api.devices()
+      setStatus((prev) => prev && { ...prev, devices: foundDevices })
     }
   }
   useEffect(() => {
@@ -157,7 +201,7 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
       const next = await api.setContextMenu(enabled)
       setContextMenuState(next)
     } catch (e) {
-      setError(String(e).split('Error: ').pop() || 'Could not update Explorer menu.')
+      setError(formatError(e, 'Could not update Explorer menu.'))
     }
   }
   async function downloadSpeechModel(modelId: CaptionModelId = 'tiny') {
@@ -166,18 +210,47 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
     if (result) setCaptionModel(result)
     return result
   }
+  function dismissInboxClip(mtime: number) {
+    setDismissedClip(mtime)
+    void api.setConfig({ dismissedClip: mtime }).catch(() => {})
+  }
   const latestClip = inbox.find((c) => c.mtime > dismissedClip)
+  const newClips = inbox.filter((c) => c.mtime > dismissedClip)
   async function load(file?: string) {
     const result = await work('Checking your video', () => api.load(file))
     if (result) setSource(result)
   }
   // Opening a new file replaces the editor, so confirm first when there's work to lose.
   function open(file: string) {
+    if (busy) {
+      setNotice({ id: performance.now(), message: 'Finish or cancel the current job before opening another video.' })
+      return
+    }
     if (source && editor.current.dirty) return setPending({ kind: 'replace', file })
     if (source) setSize(editor.current.target)
     void load(file)
   }
+  async function runBatch(files: string[]) {
+    if (busy) return
+    const results = await work(`Compressing ${files.length} videos`, () =>
+      api.batchEncode(files, {
+        target: size,
+        useMiB: prefs.useMiB,
+        codec: prefs.codec,
+        encoder: prefs.encoder,
+        slow: prefs.slow,
+        notify: prefs.notify,
+        keepOriginal: prefs.keepOriginal,
+      })
+    )
+    if (results) {
+      setBatchSaved('')
+      setBatchCopiedId('')
+      setBatchResults(results)
+    }
+  }
   async function browse() {
+    if (busy) return
     const file = await api.choose()
     if (file) open(file)
   }
@@ -188,7 +261,7 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if ((e.ctrlKey || e.metaKey) && e.key === 'o' && !document.querySelector('dialog[open]')) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'o' && !busy && !document.querySelector('dialog[open]')) {
         e.preventDefault()
         void browse()
       }
@@ -204,6 +277,7 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
     .filter(([d]) => d !== 'cpu')
     .sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
   const installCommand = status?.platform === 'darwin' ? 'brew install ffmpeg' : 'winget install Gyan.FFmpeg'
+  const okBatch = (batchResults || []).filter((r) => r.id)
   return (
     <div
       className="app"
@@ -217,14 +291,18 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
       onDrop={(e) => {
         e.preventDefault()
         setDrag(false)
-        if (!drag || !accepting()) return
-        const files = e.dataTransfer.files
-        if (files.length !== 1) {
-          setError('Drop one video at a time.')
-          return
+        if (!accepting()) return
+        const paths = Array.from(e.dataTransfer.files)
+          .map((f) => api.filePath(f))
+          .filter(Boolean)
+        if (!paths.length) return
+        if (paths.length === 1) {
+          open(paths[0])
+        } else if (!source) {
+          void runBatch(paths)
+        } else {
+          setError('Close the current video to batch compress multiple clips.')
         }
-        const file = api.filePath(files[0])
-        if (file) open(file)
       }}
     >
       <header>
@@ -262,7 +340,15 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
             </p>
             <code>{installCommand}</code>
             <div className="choose">
-              <button className="secondary" onClick={() => navigator.clipboard.writeText(installCommand)}>
+              <button
+                className="secondary"
+                onClick={() =>
+                  navigator.clipboard
+                    .writeText(installCommand)
+                    .then(() => setNotice({ id: performance.now(), message: 'Install command copied' }))
+                    .catch(() => setError('Could not copy command to clipboard.'))
+                }
+              >
                 <Copy />
                 Copy command
               </button>
@@ -276,13 +362,14 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
       ) : source ? (
         <>
           <Editor
-            key={source.url}
+            key={source.id || source.url}
             source={source}
             prefs={prefs}
             setPrefs={setPrefs}
             status={status}
             captionModel={captionModel}
             downloadCaptionModel={downloadSpeechModel}
+            playback={playback && playback.id === source.id ? playback : undefined}
             initial={init(source.duration, size, prefs)}
             work={work}
             report={(state) => {
@@ -310,6 +397,9 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
             <Shore />
             <div className="flyby">
               <Worker job="fly" />
+            </div>
+            <div className="flyby returnTrip">
+              <Worker job="deliver" flip />
             </div>
             <div className="lookout">
               <Worker job="wave" flip />
@@ -339,17 +429,26 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
                   <button className="inboxAction" onClick={() => open(latestClip.path)}>
                     Compress
                   </button>
+                  {newClips.length > 1 && (
+                    <button
+                      className="inboxAction"
+                      title={`Compress all ${newClips.length} new clips to ${size} ${prefs.useMiB ? 'MiB' : 'MB'}`}
+                      onClick={() => void runBatch(newClips.map((c) => c.path))}
+                    >
+                      All {newClips.length}
+                    </button>
+                  )}
                   <button
                     className="icon inboxDismiss"
                     title="Dismiss"
-                    onClick={() => setDismissedClip(latestClip.mtime)}
+                    onClick={() => dismissInboxClip(latestClip.mtime)}
                   >
                     <X />
                   </button>
                 </div>
               )}
-              <h1>{drag ? 'Drop to open' : 'Drop a video here'}</h1>
-              <p>MP4, MOV, MKV, WebM, AVI &amp; more</p>
+              <h1>{drag ? 'Drop to open or batch' : 'Drop a video here'}</h1>
+              <p>MP4, MOV, MKV, WebM, AVI &amp; more · Drop multiple clips to batch</p>
               <div className="choose">
                 <button
                   className="primary"
@@ -388,7 +487,7 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
               </div>
             </div>
           </section>
-          <Targets value={size} change={setSize} />
+          <Targets value={size} change={setSize} useMiB={prefs.useMiB} />
           <footer>
             <span>
               <ShieldCheck />
@@ -411,17 +510,17 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
               [
                 CloudUpload,
                 'Choose a video',
-                'Open one file or drop it onto the window. Everything happens on this device.',
+                'Open one file, drop it onto the window, or drop several clips at once to batch compress. Everything stays on this device.',
               ],
               [
                 Target,
                 'Set your upload limit',
-                'Choose a Discord preset or enter a custom size in decimal MB. Auto adjusts the bitrate and resolution as you edit.',
+                'Choose a Discord preset or enter a custom size (or switch to Quality CRF mode inside Advanced controls).',
               ],
               [
                 Scissors,
                 'Keep the good bits',
-                'Drag the yellow trim handles, crop the frame or review quiet and frozen sections. Press Space to play, use the arrow keys to seek and Ctrl+Z to undo.',
+                'Drag the yellow trim handles, crop the frame, adjust speed/fades, or review quiet and frozen sections. Press Space to play, use arrow keys to seek and Ctrl+Z to undo.',
               ],
               [
                 Download,
@@ -519,6 +618,26 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
             across the whole video.
           </p>
           <label className="row checkRow">
+            <span>Use binary MiB (1,024 KB) instead of decimal MB</span>
+            <input
+              type="checkbox"
+              checked={prefs.useMiB}
+              onChange={(e) => setPrefs({ ...prefs, useMiB: e.target.checked })}
+            />
+          </label>
+          <p className="note">Decimal MB leaves extra headroom below binary MiB upload limits.</p>
+          <label className="row checkRow">
+            <span>Keep the original when it already fits</span>
+            <input
+              type="checkbox"
+              checked={prefs.keepOriginal}
+              onChange={(e) => setPrefs({ ...prefs, keepOriginal: e.target.checked })}
+            />
+          </label>
+          <p className="note">
+            A clip under the target with no crop, cuts or effects is copied untouched: instant, full quality.
+          </p>
+          <label className="row checkRow">
             <span>Notify when an export finishes</span>
             <input
               type="checkbox"
@@ -541,6 +660,52 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
             </>
           )}
           <div className="captionModelsBox">
+            <div className="captionModelsTitle">Recordings inbox folders</div>
+            <div className="inboxFoldersList">
+              {inboxDirs.length === 0 ? (
+                <small className="inlineStatus">Watching default Videos / OBS / ShadowPlay / Medal folders.</small>
+              ) : (
+                inboxDirs.map((dir) => (
+                  <div className="row inboxFolderRow" key={dir}>
+                    <span title={dir}>{dir}</span>
+                    <button
+                      type="button"
+                      className="icon"
+                      title="Stop watching folder"
+                      onClick={() =>
+                        void api
+                          .removeInboxDir(dir)
+                          .then((next) => {
+                            setInboxDirs(next)
+                            void api.inbox().then(setInbox).catch(() => {})
+                          })
+                          .catch((e) => setError(formatError(e, 'Could not remove folder.')))
+                      }
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                ))
+              )}
+              <button
+                type="button"
+                className="secondary smallBtn"
+                onClick={() =>
+                  void api
+                    .pickInboxDir()
+                    .then((next) => {
+                      setInboxDirs(next)
+                      void api.inbox().then(setInbox).catch(() => {})
+                    })
+                    .catch((e) => setError(formatError(e, 'Could not add folder.')))
+                }
+              >
+                <FolderPlus size={15} />
+                Add recordings folder
+              </button>
+            </div>
+          </div>
+          <div className="captionModelsBox">
             <div className="captionModelsTitle">Auto captions models</div>
             {(['tiny', 'base'] as CaptionModelId[]).map((id) => {
               const info = captionModel.models[id]
@@ -553,7 +718,12 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
                       name="captionModel"
                       checked={active}
                       disabled={!info.ready}
-                      onChange={() => void api.setCaptionModel(id).then(setCaptionModel)}
+                      onChange={() =>
+                        void api
+                          .setCaptionModel(id)
+                          .then(setCaptionModel)
+                          .catch((e) => setError(formatError(e, 'Could not select model.')))
+                      }
                     />
                     <span>
                       {id === 'tiny' ? 'Whisper Tiny' : 'Whisper Base'}
@@ -566,7 +736,12 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
                   {info.ready ? (
                     <button
                       className="secondary smallBtn"
-                      onClick={() => void api.removeCaptions(id).then(setCaptionModel)}
+                      onClick={() =>
+                        void api
+                          .removeCaptions(id)
+                          .then(setCaptionModel)
+                          .catch((e) => setError(formatError(e, 'Could not remove model.')))
+                      }
                     >
                       Remove
                     </button>
@@ -581,6 +756,14 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
                 </div>
               )
             })}
+            <label className="row checkRow whisperGpuRow">
+              <span>Use GPU for Whisper (auto-falls back to CPU)</span>
+              <input
+                type="checkbox"
+                checked={prefs.whisperGpu}
+                onChange={(e) => setPrefs({ ...prefs, whisperGpu: e.target.checked })}
+              />
+            </label>
           </div>
           <p className="note">Runs locally to burn captions into videos. Base is more accurate for game voice chat.</p>
           <button className="secondary block" onClick={() => setPrefs(defaultPrefs)}>
@@ -592,6 +775,95 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
               {status.source === 'bundled' ? 'included with Gullp!' : 'from this PC'}
             </small>
           )}
+        </Modal>
+      )}
+      {batchResults && (
+        <Modal
+          title={batchSaved ? 'Batch saved' : `${okBatch.length} of ${batchResults.length} videos ready`}
+          wide
+          close={() => setBatchResults(undefined)}
+        >
+          <div className="splitResults batchList">
+            {batchResults.map((item, i) => (
+              <div className="partRow" key={item.id || item.sourceName + i}>
+                {item.error ? (
+                  <div className="batchErrorRow">
+                    <FileVideo />
+                    <span>
+                      <strong>{item.sourceName}</strong>
+                      <small>{item.error}</small>
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      className="fileCard"
+                      draggable
+                      role="button"
+                      tabIndex={-1}
+                      title="Drag this file into Discord, a chat or a folder"
+                      onDragStart={(e) => {
+                        e.preventDefault()
+                        api.drag(item.id)
+                      }}
+                    >
+                      {item.thumb ? <img src={item.thumb} alt="" draggable={false} /> : <FileVideo />}
+                      <span>
+                        <strong>{item.name}</strong>
+                        <small>
+                          {item.bytes != null ? mb(item.bytes, prefs.useMiB) : ''}
+                          {item.duration != null ? ` · ${time(item.duration, true)}` : ''}
+                        </small>
+                      </span>
+                      <GripVertical />
+                    </div>
+                    <button
+                      className="secondary icon"
+                      title="Copy to clipboard for Discord (Ctrl+V)"
+                      onClick={() =>
+                        void api
+                          .copy(item.id)
+                          .then((ok) => {
+                            if (ok) {
+                              setBatchCopiedId(item.id || '')
+                              setNotice({ id: performance.now(), message: 'Copied! Paste into Discord with Ctrl+V' })
+                            } else {
+                              setNotice({
+                                id: performance.now(),
+                                message: 'Clipboard file copy is not supported on this platform.',
+                              })
+                            }
+                          })
+                          .catch((e) => setError(formatError(e, 'Could not copy file.')))
+                      }
+                    >
+                      {batchCopiedId === item.id ? <Check /> : <Copy />}
+                    </button>
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+          {batchSaved ? (
+            <button className="primary block" onClick={() => api.reveal(batchSaved)}>
+              Show in folder
+            </button>
+          ) : okBatch.length > 0 ? (
+            <button
+              className="primary block"
+              onClick={() =>
+                void api
+                  .saveAll()
+                  .then((dir) => {
+                    if (dir) setBatchSaved(dir)
+                  })
+                  .catch((e) => setError(formatError(e, 'Could not save batch.')))
+              }
+            >
+              <Download />
+              Save all {okBatch.length} videos
+            </button>
+          ) : null}
         </Modal>
       )}
       {pending && (
@@ -627,6 +899,7 @@ function App({ initialDark, target }: { initialDark: boolean; target?: number })
           </button>
         </Modal>
       )}
+      {notice && <Toast notice={notice} done={() => setNotice(undefined)} />}
     </div>
   )
 }
@@ -634,6 +907,13 @@ async function start() {
   const config = await api.getConfig().catch(() => undefined)
   const dark = !!config?.dark
   document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-  createRoot(document.getElementById('root')!).render(<App initialDark={dark} target={config?.lastTarget} />)
+  createRoot(document.getElementById('root')!).render(
+    <App
+      initialDark={dark}
+      target={config?.lastTarget}
+      initialInboxDirs={Array.isArray(config?.inboxDirs) ? config.inboxDirs : []}
+      initialDismissedClip={typeof config?.dismissedClip === 'number' ? config.dismissedClip : 0}
+    />
+  )
 }
 void start()

@@ -1,8 +1,10 @@
 // Downloads pinned, checksum-verified FFmpeg builds into vendor/ffmpeg/<platform>-<arch>.
 // Usage: node scripts/ffmpeg.mjs [--target win32-x64|darwin-arm64|darwin-x64] [--force]
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { createWriteStream, existsSync } from 'node:fs'
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
@@ -91,14 +93,16 @@ export async function ensure(target = `${process.platform}-${process.arch}`, for
     for (const [i, { url, sha256 }] of build.archives.entries()) {
       console.log('Downloading ' + url)
       const response = await fetch(url)
-      if (!response.ok) throw Error(`Download failed (${response.status}): ${url}`)
-      const bytes = Buffer.from(await response.arrayBuffer())
-      const actual = createHash('sha256').update(bytes).digest('hex')
-      if (actual !== sha256)
-        throw Error(`Checksum mismatch for ${url}\n  expected ${sha256}\n  received ${actual}`)
+      if (!response.ok || !response.body) throw Error(`Download failed (${response.status}): ${url}`)
       const archive = path.join(work, i + '.zip'),
         out = path.join(work, String(i))
-      await writeFile(archive, bytes)
+      const hash = createHash('sha256')
+      const body = Readable.fromWeb(response.body)
+      body.on('data', (chunk) => hash.update(chunk))
+      await pipeline(body, createWriteStream(archive))
+      const actual = hash.digest('hex')
+      if (actual !== sha256)
+        throw Error(`Checksum mismatch for ${url}\n  expected ${sha256}\n  received ${actual}`)
       await mkdir(out)
       extract(archive, out)
       for (const file of await walk(out)) {

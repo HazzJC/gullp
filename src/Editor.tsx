@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, type CSSProperties } from 'react'
+import { useState, useRef, useEffect, useEffectEvent, useMemo, type CSSProperties } from 'react'
 import {
   ArrowLeft,
   Play,
@@ -27,9 +27,21 @@ import {
   Layers,
   Subtitles,
 } from 'lucide-react'
-import { clamp, plan, codecs, devices, pickDevice, splitCount } from '../desktop/plan.mjs'
+import {
+  clamp,
+  plan,
+  codecs,
+  devices,
+  pickDevice,
+  splitCount,
+  speeds,
+  defaultCrf,
+  unitBytes,
+  maxCuts,
+} from '../desktop/plan.mjs'
 import {
   full,
+  formatError,
   mb,
   time,
   trackName,
@@ -48,6 +60,8 @@ import {
   type CaptionCue,
   type CaptionModelId,
   type CaptionSettings,
+  type Speed,
+  type Playback,
 } from './model'
 import { Modal, Targets, Toast, type Notice } from './common'
 import { Compare } from './Compare'
@@ -68,8 +82,42 @@ type Props = {
   work: Work
   leave: (target: number) => void
   report: (state: EditorState) => void
+  playback?: Playback
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+const encodePresets: {
+  id: string
+  label: string
+  apply: (source: Source) => { edit: Partial<Edit>; codec?: Codec }
+}[] = [
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    apply: () => ({ edit: { mode: 'size', height: 0, rate: 0, fps: 0, speed: 1, audio: 0 }, codec: 'h264' }),
+  },
+  {
+    id: 'gameplay',
+    label: 'Gameplay 60fps',
+    apply: (source) => ({
+      edit: { mode: 'size', height: Math.min(720, source.height), fps: source.fps >= 60 ? 60 : source.fps, rate: 0, speed: 1 },
+      codec: 'h264',
+    }),
+  },
+  {
+    id: 'gif',
+    label: 'Meme GIF',
+    apply: () => ({ edit: { mode: 'size', height: 360, fps: 12, muted: true, speed: 1 }, codec: 'gif' }),
+  },
+  {
+    id: 'voice',
+    label: 'Voice clip',
+    apply: () => ({
+      edit: { mode: 'size', height: 360, fps: 15, audio: 96, normalize: true, denoise: true, rate: 0 },
+      codec: 'h264',
+    }),
+  },
+]
 
 // Edits settle for a moment before they become an undo step, so a drag is one step.
 function useHistory(initial: Edit) {
@@ -124,6 +172,7 @@ export function Editor({
   work,
   leave,
   report,
+  playback,
 }: Props) {
   const [source, setSource] = useState(original)
   const { settings, setSettings, checkpoint, undo, redo, canUndo, canRedo } = useHistory(initial)
@@ -131,11 +180,16 @@ export function Editor({
   const device = status?.devices
     ? (pickDevice(prefs.encoder, prefs.codec, status.devices) as Device)
     : undefined
-  const edit: Edit = { ...settings, ...prefs, device }
+  const edit: Edit = useMemo(
+    () => ({ ...settings, ...prefs, device }),
+    [settings, prefs, device]
+  )
   const update = (change: Partial<Edit>) => setSettings((prev) => ({ ...prev, ...change }))
-  const p = plan(source, edit)
+  const p = useMemo(() => plan(source, edit), [source, edit])
   const isGif = prefs.codec === 'gif'
+  const qualityMode = !isGif && edit.mode === 'quality'
   const format = codecs[prefs.codec]
+  const unit = prefs.useMiB ? 'MiB' : 'MB'
   const [at, setAt] = useState(0),
     [playing, setPlaying] = useState(false)
   const [cropping, setCropping] = useState(false),
@@ -161,25 +215,48 @@ export function Editor({
   const [mark, setMark] = useState<number>()
   const [snip, setSnip] = useState<{ id: number; from: number; to: number }>()
   const [notice, setNotice] = useState<Notice>()
-  const [refining, setRefining] = useState(false)
+  const [refining, setRefining] = useState<'listen' | 'shine'>()
   const refinement = useRef<number>(0)
+  const copyTimer = useRef<number>(0)
   const refine = (change: Partial<Edit>) => {
     update(change)
-    setRefining(true)
+    const audio = [
+      'tracks', 'muted', 'audio', 'trackVolumes', 'denoiseTracks', 'denoise', 'normalize', 'captions',
+    ]
+    setRefining(Object.keys(change).every((key) => audio.includes(key)) ? 'listen' : 'shine')
     clearTimeout(refinement.current)
-    refinement.current = window.setTimeout(() => setRefining(false), 2200)
+    refinement.current = window.setTimeout(() => setRefining(undefined), 2200)
   }
-  useEffect(() => () => clearTimeout(refinement.current), [])
+  useEffect(
+    () => () => {
+      clearTimeout(refinement.current)
+      clearTimeout(copyTimer.current)
+    },
+    []
+  )
   const [failed, setFailed] = useState(false)
+  // Swap in the background playback copy when it's ready, or offer the H.264 fallback if it failed.
+  useEffect(() => {
+    if (!source.preparing || !playback) return
+    if (playback.url) setSource((s) => ({ ...s, url: playback.url!, preparing: false }))
+    else if (playback.error) {
+      setSource((s) => ({ ...s, preparing: false }))
+      setFailed(true)
+    }
+  }, [playback?.url, playback?.error, source.preparing])
   const video = useRef<HTMLVideoElement>(null)
   const aspect = (source.width * source.sar) / source.height
   const { duration } = source
   const tracks = source.audioTracks || []
-  const edited = !same({ ...settings, ...prefs, target: 0 }, { ...initial, target: 0 })
+  const tracksKey = p.tracks.join(',')
+  const edited = useMemo(
+    () => !same({ ...settings, ...prefs, target: 0 }, { ...initial, target: 0 }),
+    [settings, prefs, initial]
+  )
   const unsaved = !!output && (!saved || saved.startsWith('Error'))
   useEffect(() => {
     report({ dirty: unsaved ? 'export' : edited ? 'edits' : '', target: edit.target })
-  })
+  }, [unsaved, edited, edit.target, report])
   // The editor's player can only play one track. Previews and exports mix every selected track.
   useEffect(() => {
     const v = video.current
@@ -191,25 +268,24 @@ export function Editor({
     }
     const vol = edit.trackVolumes?.[first] ?? 100
     v.volume = clamp(vol / 100, 0, 1)
-  }, [p.tracks.join(), source.url, edit.trackVolumes])
+  }, [tracksKey, source.url, edit.trackVolumes])
   useEffect(() => {
     if (video.current) video.current.playbackRate = edit.speed || 1
   }, [edit.speed, source.url])
-  // Fetch audio waveform peaks in the background for the timeline.
-  const waveTrack = p.tracks[0] ?? 0
+  // Fetch audio waveform peaks in the background for all selected tracks.
   useEffect(() => {
     setSuggestions(undefined)
     setFoundHighlights(undefined)
     setPeaks([])
-  }, [waveTrack])
+  }, [tracksKey])
   useEffect(() => {
-    if (!source.audio) {
+    if (!source.audio || !p.tracks.length) {
       setPeaks([])
       return
     }
     let alive = true
     void api
-      .waveform(waveTrack, 480)
+      .waveform(p.tracks, 480)
       .then((data) => {
         if (alive) setPeaks(data || [])
       })
@@ -217,7 +293,7 @@ export function Editor({
     return () => {
       alive = false
     }
-  }, [source.url, source.audio, waveTrack])
+  }, [source.url, source.audio, tracksKey])
   function seek(t: number) {
     video.current!.pause()
     video.current!.currentTime = t
@@ -242,58 +318,62 @@ export function Editor({
     setMark(undefined)
     setNotice({ id: performance.now(), message, undo: () => history(true) })
   }
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (document.querySelector('dialog[open]') || (e.target as Element)?.matches('input,select,textarea'))
-        return
-      const mod = e.ctrlKey || e.metaKey
-      if (mod && e.key.toLowerCase() === 'z') {
+  const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (document.querySelector('dialog[open]') || (e.target as Element)?.matches('input,select,textarea'))
+      return
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      history(!e.shiftKey)
+      return
+    }
+    if (mod && e.key.toLowerCase() === 'y') {
+      e.preventDefault()
+      history(false)
+      return
+    }
+    if (e.code === 'Space') {
+      if ((e.target as Element)?.closest('button')?.matches(':focus-visible')) return
+      e.preventDefault()
+      toggle()
+    }
+    const cur = video.current?.currentTime ?? at
+    if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+      e.preventDefault()
+      seek(clamp(cur + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 / source.fps : 1), 0, duration))
+    }
+    if (!mod && !e.altKey) {
+      const lower = e.key.toLowerCase()
+      const min = Math.min(0.25, duration)
+      if (lower === 'i') {
         e.preventDefault()
-        history(!e.shiftKey)
-        return
-      }
-      if (mod && e.key.toLowerCase() === 'y') {
+        checkpoint()
+        const next = clamp(cur, 0, edit.end - min)
+        update({ start: next })
+        setNotice({ id: performance.now(), message: `Start set to ${time(next, true)}` })
+      } else if (lower === 'o') {
         e.preventDefault()
-        history(false)
-        return
-      }
-      if (e.code === 'Space') {
-        if ((e.target as Element)?.closest('button')?.matches(':focus-visible')) return
+        checkpoint()
+        const next = clamp(cur, edit.start + min, duration)
+        update({ end: next })
+        setNotice({ id: performance.now(), message: `End set to ${time(next, true)}` })
+      } else if (e.key === ',') {
         e.preventDefault()
-        toggle()
-      }
-      if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        seek(clamp(cur - 1 / source.fps, 0, duration))
+      } else if (e.key === '.') {
         e.preventDefault()
-        seek(clamp(at + (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 1 / source.fps : 1), 0, duration))
-      }
-      if (!mod && !e.altKey) {
-        const lower = e.key.toLowerCase()
-        const min = Math.min(0.25, duration)
-        if (lower === 'i') {
-          e.preventDefault()
-          const next = clamp(at, 0, edit.end - min)
-          update({ start: next })
-          setNotice({ id: performance.now(), message: `Start set to ${time(next, true)}` })
-        } else if (lower === 'o') {
-          e.preventDefault()
-          const next = clamp(at, edit.start + min, duration)
-          update({ end: next })
-          setNotice({ id: performance.now(), message: `End set to ${time(next, true)}` })
-        } else if (e.key === ',') {
-          e.preventDefault()
-          seek(clamp(at - 1 / source.fps, 0, duration))
-        } else if (e.key === '.') {
-          e.preventDefault()
-          seek(clamp(at + 1 / source.fps, 0, duration))
-        }
+        seek(clamp(cur + 1 / source.fps, 0, duration))
       }
     }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
   })
+  useEffect(() => {
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
   useEffect(() => {
     if (!playing) return
     let frame: number
+    let lastPaint = 0
     function tick() {
       const v = video.current!,
         t = v.currentTime
@@ -303,32 +383,70 @@ export function Editor({
         return
       }
       if (t < next[0]) v.currentTime = next[0]
-      setAt(v.currentTime)
+      const now = performance.now()
+      if (now - lastPaint >= 50) {
+        lastPaint = now
+        setAt(v.currentTime)
+      }
       frame = requestAnimationFrame(tick)
     }
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
-  }, [playing, settings])
-  const calKey = JSON.stringify(edit)
+  }, [playing, p.spans])
+  // Only include encoding-relevant fields so toggling notify or editing caption text keeps calibration.
+  const calKey = useMemo(
+    () =>
+      JSON.stringify([
+        p.spans,
+        edit.crop,
+        edit.target,
+        edit.useMiB,
+        edit.mode,
+        edit.crf,
+        edit.rate,
+        edit.height,
+        edit.fps,
+        edit.audio,
+        edit.muted,
+        p.tracks,
+        edit.trackVolumes,
+        edit.denoise,
+        edit.denoiseTracks,
+        edit.normalize,
+        edit.fadeIn,
+        edit.fadeOut,
+        edit.speed,
+        edit.codec,
+        edit.device,
+        edit.slow,
+        edit.captions,
+      ]),
+    [p.spans, edit, p.tracks]
+  )
   const calibratedEstimate =
     calibration && calibration.key === calKey
       ? clamp(p.estimate * calibration.factor, 0.01, Math.max(edit.target * 2, p.estimate * 2))
       : undefined
-  const currentCaptionKey = JSON.stringify([
-    p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(','),
-    p.speed,
-    p.tracks.join(','),
-    +!!edit.denoise,
-    edit.captionSettings?.language || 'auto',
-    captionModel.active,
-  ])
+  const currentCaptionKey = useMemo(() => {
+    const vols = p.tracks.map((t) => `${t}:${edit.trackVolumes?.[t] ?? 100}`).join(',')
+    const dnTracks = Array.isArray(edit.denoiseTracks) ? edit.denoiseTracks.slice().sort().join(',') : ''
+    // Speed is excluded because Whisper transcribes at 1x speed and cues are scaled on burn-in.
+    return JSON.stringify([
+      p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(','),
+      tracksKey,
+      vols,
+      `${+!!edit.denoise}:${dnTracks}`,
+      edit.captionSettings?.language || 'auto',
+      captionModel.active,
+    ])
+  }, [p.spans, tracksKey, edit.trackVolumes, edit.denoise, edit.denoiseTracks, edit.captionSettings?.language, captionModel.active])
   const captionsStale =
     !!edit.captionCues && !!captionCacheMeta && captionCacheMeta.key !== currentCaptionKey
   // Only pass edited/cached cues to encode when they match the current timeline settings.
   const activeEdit: Edit =
     edit.captions && edit.captionCues && (!captionCacheMeta || !captionsStale)
-      ? edit
-      : { ...edit, captionCues: undefined }
+      ? { ...edit, cuesAtBaseSpeed: true }
+      : { ...edit, captionCues: undefined, cuesAtBaseSpeed: true }
   async function openCaptionEditor() {
     video.current?.pause()
     if (!captionModel.ready) {
@@ -342,23 +460,24 @@ export function Editor({
     const res = await work('Transcribing speech', () => api.transcribe(edit, false))
     if (!res) return
     setCaptionCacheMeta({ key: currentCaptionKey, cached: res.cached })
-    update({ captionCues: res.cues })
+    update({ captionCues: res.cues, cuesAtBaseSpeed: true })
     setCaptionEditor(true)
   }
-  async function retranscribe(nextSettings: CaptionSettings): Promise<CaptionCue[] | undefined> {
+  async function retranscribe(nextSettings: CaptionSettings) {
     const nextEdit = { ...edit, captionSettings: nextSettings, captionCues: undefined }
     const res = await work('Transcribing speech', () => api.transcribe(nextEdit, true))
     if (!res) return undefined
+    const vols = p.tracks.map((t) => `${t}:${edit.trackVolumes?.[t] ?? 100}`).join(',')
+    const dnTracks = Array.isArray(edit.denoiseTracks) ? edit.denoiseTracks.slice().sort().join(',') : ''
     const nextKey = JSON.stringify([
       p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(','),
-      p.speed,
-      p.tracks.join(','),
-      +!!edit.denoise,
+      tracksKey,
+      vols,
+      `${+!!edit.denoise}:${dnTracks}`,
       nextSettings.language || 'auto',
       captionModel.active,
     ])
-    setCaptionCacheMeta({ key: nextKey, cached: res.cached })
-    return res.cues
+    return { cues: res.cues, meta: { key: nextKey, cached: res.cached } }
   }
   async function exportSrt(cues: CaptionCue[]) {
     try {
@@ -367,18 +486,20 @@ export function Editor({
     } catch (e) {
       setNotice({
         id: performance.now(),
-        message: 'Could not save SRT: ' + String(e).split('Error: ').pop(),
+        message: 'Could not save SRT: ' + formatError(e),
       })
     }
   }
   async function render(sample: boolean) {
     video.current?.pause()
+    const currentPos = video.current?.currentTime ?? at
+    const hadFreshCues = !activeEdit.captionCues
     const result = await work(sample ? 'Making your preview' : 'Getting ready', () =>
-      api.encode(activeEdit, sample ? at : null)
+      api.encode(activeEdit, sample ? currentPos : null)
     )
     if (!result) return
-    if (result.captionCues && !edit.captionCues) {
-      update({ captionCues: result.captionCues })
+    if (result.captionCues && hadFreshCues) {
+      update({ captionCues: result.captionCues, cuesAtBaseSpeed: true })
       setCaptionCacheMeta({ key: currentCaptionKey, cached: true })
     }
     if (result.fallback)
@@ -411,12 +532,13 @@ export function Editor({
       setShowOutput(true)
     }
   }
-  async function renderSplit(parts: number) {
+  async function renderSplit(partsCount: number) {
     video.current?.pause()
-    const results = await work(`Splitting into ${parts} parts`, () => api.encodeSplit(activeEdit, parts))
+    const hadFreshCues = !activeEdit.captionCues
+    const results = await work(`Splitting into ${partsCount} parts`, () => api.encodeSplit(activeEdit, partsCount))
     if (!results?.length) return
-    if (results[0].captionCues && !edit.captionCues) {
-      update({ captionCues: results[0].captionCues })
+    if (results[0].captionCues && hadFreshCues) {
+      update({ captionCues: results[0].captionCues, cuesAtBaseSpeed: true })
       setCaptionCacheMeta({ key: currentCaptionKey, cached: true })
     }
     if (output && !splitOutputs) api.discard(output.url)
@@ -437,7 +559,7 @@ export function Editor({
       if (dest && !id) setSaved(dest)
       else if (dest) setNotice({ id: performance.now(), message: 'Saved part' })
     } catch (e) {
-      setSaved('Error — ' + String(e).split('Error: ').pop())
+      setSaved('Error — ' + formatError(e))
     } finally {
       setSaving(false)
     }
@@ -448,7 +570,7 @@ export function Editor({
       const dir = await api.saveAll()
       if (dir) setSaved(dir)
     } catch (e) {
-      setSaved('Error — ' + String(e).split('Error: ').pop())
+      setSaved('Error — ' + formatError(e))
     } finally {
       setSaving(false)
     }
@@ -459,12 +581,21 @@ export function Editor({
       if (ok) {
         setCopiedId(id || 'main')
         setNotice({ id: performance.now(), message: 'Copied! Paste into Discord with Ctrl+V' })
-        setTimeout(() => setCopiedId((prev) => (prev === (id || 'main') ? '' : prev)), 2500)
+        clearTimeout(copyTimer.current)
+        copyTimer.current = window.setTimeout(
+          () => setCopiedId((prev) => (prev === (id || 'main') ? '' : prev)),
+          2500
+        )
+      } else {
+        setNotice({
+          id: performance.now(),
+          message: 'Clipboard file copy is not supported on this platform. Use Drag or Save instead.',
+        })
       }
     } catch (e) {
       setNotice({
         id: performance.now(),
-        message: 'Could not copy file: ' + String(e).split('Error: ').pop(),
+        message: 'Could not copy file: ' + formatError(e),
       })
     }
   }
@@ -474,6 +605,7 @@ export function Editor({
     update({ crop: { x: (1 - w) / 2, y: (1 - h) / 2, w, h }, height: 0 })
   }
   function addCut(a: number, b: number) {
+    checkpoint()
     setSnip({ id: performance.now(), from: a, to: b })
     const cuts: Span[] = []
     for (const [l, r] of [...edit.cuts, [a, b]].sort((x, y) => x[0] - y[0])) {
@@ -486,7 +618,7 @@ export function Editor({
   async function scan() {
     video.current?.pause()
     if (!suggestions) {
-      const result = await work('Looking for downtime', () => api.scan(p.tracks[0] ?? 0))
+      const result = await work('Looking for downtime', () => api.scan(p.tracks))
       if (!result) return
       setSuggestions(result)
     }
@@ -495,7 +627,7 @@ export function Editor({
   async function scanHighlights() {
     video.current?.pause()
     if (!foundHighlights) {
-      const result = await work('Looking for loud moments', () => api.highlights(p.tracks[0] ?? 0))
+      const result = await work('Looking for loud moments', () => api.highlights(p.tracks))
       if (!result) return
       setFoundHighlights(result)
     }
@@ -517,13 +649,29 @@ export function Editor({
   function setTrackVol(i: number, value: number) {
     refine({ trackVolumes: { ...edit.trackVolumes, [i]: value } })
   }
+  function toggleTrackDenoise(i: number) {
+    const currentList = Array.isArray(edit.denoiseTracks) ? edit.denoiseTracks : []
+    const next = currentList.includes(i)
+      ? currentList.filter((t) => t !== i)
+      : [...currentList, i].sort((a, b) => a - b)
+    refine({ denoiseTracks: next, denoise: next.length > 0 })
+  }
+  function applyPreset(presetId: string) {
+    const preset = encodePresets.find((x) => x.id === presetId)
+    if (!preset) return
+    checkpoint()
+    const applied = preset.apply(source)
+    if (applied.codec) setPrefs({ ...prefs, codec: applied.codec })
+    refine(applied.edit)
+    setNotice({ id: performance.now(), message: `Applied ${preset.label} preset` })
+  }
   const candidates = (suggestions || [])
     .filter((s) => s.start > edit.start + 0.1 || s.end < edit.end - 0.1)
     .map((s) => ({ ...s, start: Math.max(edit.start, s.start) + 0.2, end: Math.min(edit.end, s.end) - 0.2 }))
     .filter((s) => s.end - s.start >= 1 && !edit.cuts.some(([a, b]) => a <= s.start && b >= s.end))
   const customCrop = edit.crop.w !== 1 || edit.crop.h !== 1
-  const custom = !!(edit.rate || edit.height || edit.fps || edit.audio || edit.speed !== 1)
-  const parts = splitCount(source, edit)
+  const custom = !!(edit.rate || edit.height || edit.fps || edit.audio || edit.speed !== 1 || qualityMode)
+  const parts = useMemo(() => splitCount(source, edit), [source, edit])
   const displayEstimate = calibratedEstimate ?? p.estimate
   const vstyle: CSSProperties = cropping
     ? {}
@@ -533,23 +681,29 @@ export function Editor({
         top: (-p.y * 100) / p.h + '%',
         left: (-p.x * 100) / p.w + '%',
       }
-  const tight = !isGif && p.bitrate < (p.outputH * p.outputW * p.frameRate * 0.034 * p.efficiency) / 1000
+  const tight =
+    !isGif &&
+    !qualityMode &&
+    p.bitrate < (p.outputH * p.outputW * p.frameRate * 0.034 * p.efficiency) / 1000
   const warning =
-    edit.target < 0.1 || edit.target > 100000
-      ? 'Enter a target from 0.1 to 100,000 MB.'
+    !qualityMode && (edit.target < 0.1 || edit.target > 100000)
+      ? `Enter a target from 0.1 to 100,000 ${unit}.`
       : !p.duration
         ? 'Keep a section of the video to continue.'
         : isGif && p.duration > 15
           ? 'GIFs work best for short loops under 15 seconds.'
-          : !p.valid
-            ? edit.rate && p.limit >= 32
-              ? 'Lower the bitrate or reset to Auto.'
-              : 'Shorten the clip or raise the size limit.'
-            : tight
-              ? 'This may look blocky. Try trimming, speeding up or lowering the resolution.'
-              : ''
+          : isGif && p.estimate > edit.target
+            ? `Estimated GIF (~${mb(p.estimate * unitBytes(prefs.useMiB), prefs.useMiB)}) exceeds target; Gullp! will shrink it automatically.`
+            : !p.valid
+              ? edit.rate && p.limit >= 32
+                ? 'Lower the bitrate or reset to Auto.'
+                : 'Shorten the clip or raise the size limit.'
+              : tight
+                ? 'This may look blocky. Try trimming, speeding up or lowering the resolution.'
+                : ''
   const savedOk = !!saved && !saved.startsWith('Error')
   const outFormat = output ? codecs[output.codec] : format
+  const unitFactor = unitBytes(prefs.useMiB)
   return (
     <main className="editor">
       <div className="fileRow">
@@ -558,7 +712,7 @@ export function Editor({
         </button>
         <h2>{source.name}</h2>
         <small>
-          {mb(source.bytes)} · {source.width} × {source.height} · {+source.fps.toFixed(2)} fps
+          {mb(source.bytes, prefs.useMiB)} · {source.width} × {source.height} · {+source.fps.toFixed(2)} fps
           {source.proxy ? ' · Playback copy' : ''}
         </small>
         <div className="history">
@@ -601,7 +755,7 @@ export function Editor({
             >
               <video
                 ref={video}
-                src={source.url}
+                src={source.url || undefined}
                 muted={isGif || edit.muted || !p.tracks.length}
                 style={vstyle}
                 onClick={toggle}
@@ -611,6 +765,12 @@ export function Editor({
                 onError={() => setFailed(true)}
               />
               {cropping && <CropBox crop={edit.crop} update={(crop) => update({ crop, height: 0 })} />}
+              {source.preparing && (
+                <div className="preparing" role="status">
+                  <strong>Preparing playback · {Math.round((playback?.progress ?? 0) * 100)}%</strong>
+                  <small>You can already trim, crop and compress.</small>
+                </div>
+              )}
             </div>
             {failed && (
               <button
@@ -636,7 +796,7 @@ export function Editor({
             {source.audio && !isGif && (
               <button
                 title={edit.muted ? 'Restore audio' : 'Mute and remove audio'}
-                onClick={() => update({ muted: !edit.muted })}
+                onClick={() => refine({ muted: !edit.muted })}
               >
                 {edit.muted ? <VolumeX /> : <Volume2 />}
               </button>
@@ -664,18 +824,25 @@ export function Editor({
           )}
           <Timeline
             {...{ source, edit, seek, at, peaks, update, mark, snip }}
+            restoreCut={(i) => {
+              checkpoint()
+              update({ cuts: edit.cuts.filter((_, j) => j !== i) })
+              setNotice({ id: performance.now(), message: 'Section restored', undo: () => history(true) })
+            }}
             reset={() => resetWith({ start: 0, end: duration, cuts: [] }, 'Trim and cuts reset')}
           />
           <div className="editActions">
             <button
               className="secondary"
-              disabled={edit.cuts.length >= 15}
+              disabled={edit.cuts.length >= maxCuts}
+              title={edit.cuts.length >= maxCuts ? `Up to ${maxCuts} cuts` : undefined}
               onClick={() => {
+                const cur = video.current?.currentTime ?? at
                 if (mark == null) {
-                  setMark(at)
+                  setMark(cur)
                   video.current?.pause()
-                } else if (Math.abs(mark - at) > 0.05) {
-                  addCut(Math.min(mark, at), Math.max(mark, at))
+                } else if (Math.abs(mark - cur) > 0.05) {
+                  addCut(Math.min(mark, cur), Math.max(mark, cur))
                   setMark(undefined)
                 }
               }}
@@ -709,7 +876,10 @@ export function Editor({
                 <button
                   key={a}
                   title="Restore section"
-                  onClick={() => update({ cuts: edit.cuts.filter((_, j) => j !== i) })}
+                  onClick={() => {
+                    checkpoint()
+                    update({ cuts: edit.cuts.filter((_, j) => j !== i) })
+                  }}
                 >
                   <Undo2 />
                   {time(a, true)} – {time(b, true)}
@@ -719,14 +889,28 @@ export function Editor({
           )}
         </section>
         <aside className="card">
-          <Targets mini value={edit.target} change={(target) => refine({ target, rate: 0 })} />
+          {!qualityMode && (
+            <Targets
+              mini
+              useMiB={prefs.useMiB}
+              value={edit.target}
+              change={(target) => refine({ target, rate: 0 })}
+            />
+          )}
           <div className="recipe">
             <div className="row">
-              <h3>{custom ? 'Custom settings' : 'Suggested settings'}</h3>
-              {custom ? (
+              <h3>{p.copy ? 'Already fits' : custom ? 'Custom settings' : 'Suggested settings'}</h3>
+              {p.copy ? (
+                <span
+                  className="badge"
+                  title="The clip is under your target, so Gullp! copies the original without re-encoding. Crop, cut or change a setting to compress it instead."
+                >
+                  Original
+                </span>
+              ) : custom ? (
                 <button
                   className="auto"
-                  onClick={() => refine({ height: 0, rate: 0, fps: 0, audio: 0, speed: 1 })}
+                  onClick={() => refine({ mode: 'size', height: 0, rate: 0, fps: 0, audio: 0, speed: 1, fadeIn: 0, fadeOut: 0 })}
                 >
                   <RotateCcw />
                   Reset to auto
@@ -743,14 +927,22 @@ export function Editor({
                 <small>Resolution</small>
               </div>
               <div>
-                {isGif ? `${+p.frameRate.toFixed(0)} fps` : `${p.bitrate.toLocaleString()} kbps`}
-                <small>{isGif ? 'Frame rate' : 'Video bitrate'}</small>
+                {p.copy
+                  ? 'Untouched'
+                  : isGif
+                    ? `${+p.frameRate.toFixed(0)} fps`
+                    : qualityMode
+                      ? `CRF ${p.crf}`
+                      : `${p.bitrate.toLocaleString()} kbps`}
+                <small>
+                  {p.copy ? 'Original quality' : isGif ? 'Frame rate' : qualityMode ? 'Quality target' : 'Video bitrate'}
+                </small>
               </div>
             </div>
             <small>
               <Film />
               {isGif ? 'GIF' : format.ext.toUpperCase() + ' · ' + format.label} ·{' '}
-              {device ? devices[device] : 'Checking hardware…'}
+              {p.copy ? 'No re-encoding' : device ? devices[device] : 'Checking hardware…'}
               {!isGif && ` · ${+p.frameRate.toFixed(2)} fps`}
               {edit.speed !== 1 ? ` · ${edit.speed}×` : ''} ·{' '}
               {p.sound ? (format.audio === 'aac' ? 'AAC ' : 'Opus ') + p.sound + 'k' : 'No audio'}
@@ -765,6 +957,7 @@ export function Editor({
               {tracks.map((t, i) => {
                 const checked = edit.tracks.includes(i) && !edit.muted
                 const vol = edit.trackVolumes?.[i] ?? 100
+                const dnChecked = Array.isArray(edit.denoiseTracks) && edit.denoiseTracks.includes(i)
                 return (
                   <div className="trackItem" key={i}>
                     <label>
@@ -787,6 +980,14 @@ export function Editor({
                           onChange={(e) => setTrackVol(i, +e.target.value)}
                         />
                         <span>{vol}%</span>
+                        <label className="trackDenoise" title="Apply noise reduction only to this track">
+                          <input
+                            type="checkbox"
+                            checked={dnChecked}
+                            onChange={() => toggleTrackDenoise(i)}
+                          />
+                          Denoise
+                        </label>
                       </div>
                     )}
                   </div>
@@ -796,23 +997,15 @@ export function Editor({
                 <label>
                   <input
                     type="checkbox"
-                    checked={edit.denoise}
-                    onChange={(e) => refine({ denoise: e.target.checked })}
-                  />
-                  Mic noise reduction
-                </label>
-                <label>
-                  <input
-                    type="checkbox"
                     checked={edit.normalize}
                     onChange={(e) => refine({ normalize: e.target.checked })}
                   />
-                  Even out loudness
+                  Even out loudness (2-pass)
                 </label>
               </div>
               <small>
                 {p.tracks.length > 1 && !edit.muted
-                  ? `Mixing ${p.tracks.length} tracks. The editor plays track ${p.tracks[0] + 1}; previews and exports include them all.`
+                  ? `Mixing ${p.tracks.length} tracks. Analysis and exports include all selected tracks.`
                   : !p.tracks.length || edit.muted
                     ? 'No audio will be exported.'
                     : 'Tick more than one track to mix them, for example game audio and a microphone.'}
@@ -826,6 +1019,18 @@ export function Editor({
           </button>
           {advanced && (
             <div className="sliders">
+              <div className="quickPresets" role="group" aria-label="Quick presets">
+                {encodePresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="presetChip"
+                    onClick={() => applyPreset(preset.id)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
               <label>
                 Format
                 <select
@@ -841,16 +1046,52 @@ export function Editor({
                 </select>
               </label>
               <small className="formatNote">{format.note}</small>
+              {!isGif && (
+                <label>
+                  Mode
+                  <select
+                    aria-label="Rate mode"
+                    value={edit.mode}
+                    onChange={(e) => {
+                      const nextMode = e.target.value as 'size' | 'quality'
+                      refine({
+                        mode: nextMode,
+                        rate: 0,
+                        crf: defaultCrf[prefs.codec as keyof typeof defaultCrf] || 23,
+                      })
+                    }}
+                  >
+                    <option value="size">Fit target size</option>
+                    <option value="quality">Target quality (CRF)</option>
+                  </select>
+                </label>
+              )}
+              {qualityMode && (
+                <label>
+                  Quality (CRF) <strong>{p.crf}</strong>
+                  <input
+                    aria-label="CRF quality"
+                    type="range"
+                    min={16}
+                    max={42}
+                    step={1}
+                    value={p.crf}
+                    onChange={(e) => refine({ crf: +e.target.value })}
+                  />
+                </label>
+              )}
               <label>
                 Speed
                 <select
                   aria-label="Speed"
                   value={edit.speed}
-                  onChange={(e) => refine({ speed: +e.target.value as 1 | 1.5 | 2 })}
+                  onChange={(e) => refine({ speed: +e.target.value as Speed })}
                 >
-                  <option value="1">1× (Normal)</option>
-                  <option value="1.5">1.5× (Faster)</option>
-                  <option value="2">2× (Double)</option>
+                  {speeds.map((s) => (
+                    <option key={s} value={String(s)}>
+                      {s}× ({s === 1 ? 'Normal' : s < 1 ? 'Slow-mo' : s === 2 ? 'Double' : s === 4 ? 'Timelapse' : 'Faster'})
+                    </option>
+                  ))}
                 </select>
               </label>
               <label>
@@ -865,7 +1106,7 @@ export function Editor({
                   onChange={(e) => refine({ height: +e.target.value })}
                 />
               </label>
-              {!isGif && (
+              {!isGif && !qualityMode && (
                 <label>
                   Video bitrate <strong>{p.bitrate} kbps</strong>
                   <input
@@ -900,6 +1141,36 @@ export function Editor({
                   <option value={source.fps}>Source</option>
                 </select>
               </label>
+              <div className="fadeRow">
+                <label>
+                  Fade in
+                  <select
+                    aria-label="Fade in"
+                    value={edit.fadeIn}
+                    onChange={(e) => refine({ fadeIn: +e.target.value })}
+                  >
+                    {[0, 0.3, 0.5, 1, 2].map((n) => (
+                      <option key={n} value={n}>
+                        {n === 0 ? 'Off' : `${n}s`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Fade out
+                  <select
+                    aria-label="Fade out"
+                    value={edit.fadeOut}
+                    onChange={(e) => refine({ fadeOut: +e.target.value })}
+                  >
+                    {[0, 0.3, 0.5, 1, 2].map((n) => (
+                      <option key={n} value={n}>
+                        {n === 0 ? 'Off' : `${n}s`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
               {source.audio && !isGif && (
                 <>
                   <label>
@@ -971,17 +1242,19 @@ export function Editor({
           )}
           <Workshop
             compact
-            job={cropping || mark != null ? 'snip' : refining ? 'shine' : playing ? 'scan' : 'press'}
+            job={cropping || mark != null ? 'snip' : refining ?? (playing ? 'scan' : 'press')}
           />
           <div className="estimate">
             <div className="row">
-              Estimated size <strong>{mb(displayEstimate * 1e6)}</strong>
+              Estimated size <strong>{mb(displayEstimate * unitFactor, prefs.useMiB)}</strong>
             </div>
             <small>
               {time(p.duration, true)} kept ·{' '}
-              {displayEstimate * 1e6 < source.bytes
-                ? Math.round(100 - (displayEstimate * 1e8) / source.bytes) + '% smaller'
-                : 'May exceed original size'}
+              {p.copy
+                ? 'Copied without re-encoding'
+                : displayEstimate * unitFactor < source.bytes
+                  ? Math.round(100 - (displayEstimate * unitFactor * 100) / source.bytes) + '% smaller'
+                  : 'May exceed original size'}
               {calibratedEstimate != null ? ' · Updated from preview' : ''}
             </small>
           </div>
@@ -990,7 +1263,7 @@ export function Editor({
             <div className="splitPrompt">
               <span>
                 <Layers />
-                Too long for {edit.target} MB. Split into {parts} parts?
+                Too long for {edit.target} {unit}. Split into {parts} parts?
               </span>
               <button className="secondary" onClick={() => renderSplit(parts)}>
                 Split into {parts} parts
@@ -1003,14 +1276,25 @@ export function Editor({
               <span>
                 {savedOk ? 'Saved export' : 'Unsaved export'}
                 <small>
-                  {splitOutputs ? `${splitOutputs.length} parts` : mb(output.bytes)} ·{' '}
+                  {splitOutputs ? `${splitOutputs.length} parts` : mb(output.bytes, prefs.useMiB)} ·{' '}
                   {codecs[output.codec].label}
                 </small>
               </span>
               <span className="open">Open</span>
             </button>
           )}
-          <button disabled={!p.valid} className="secondary block" onClick={() => render(true)}>
+          <button
+            disabled={!p.valid || p.copy || !source.url}
+            title={
+              p.copy
+                ? 'The original is kept as it is, so there is nothing to compare'
+                : !source.url
+                  ? 'Available once playback is ready'
+                  : undefined
+            }
+            className="secondary block"
+            onClick={() => render(true)}
+          >
             <Eye />
             Preview {+Math.min(p.duration, prefs.sampleLength).toFixed(1)}s
           </button>
@@ -1069,15 +1353,27 @@ export function Editor({
         <CaptionsModal
           cues={edit.captionCues || []}
           settings={edit.captionSettings}
-          duration={p.duration}
+          duration={p.rawDuration}
           at={at}
           model={captionModel}
           stale={captionsStale}
           cached={!!captionCacheMeta?.cached}
           onRetranscribe={retranscribe}
           onExportSrt={exportSrt}
-          onSave={(cues, settings) => {
-            refine({ captionCues: cues, captionSettings: settings, captions: true })
+          onSave={(cues, settings, pendingMeta) => {
+            // Compute the matching key for the saved language so explicit Apply keeps manual edits active.
+            const vols = p.tracks.map((t) => `${t}:${edit.trackVolumes?.[t] ?? 100}`).join(',')
+            const dnTracks = Array.isArray(edit.denoiseTracks) ? edit.denoiseTracks.slice().sort().join(',') : ''
+            const savedKey = JSON.stringify([
+              p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(','),
+              tracksKey,
+              vols,
+              `${+!!edit.denoise}:${dnTracks}`,
+              settings.language || 'auto',
+              captionModel.active,
+            ])
+            setCaptionCacheMeta(pendingMeta || { key: savedKey, cached: !!captionCacheMeta?.cached })
+            refine({ captionCues: cues, captionSettings: settings, captions: true, cuesAtBaseSpeed: true })
             setCaptionEditor(false)
             setNotice({ id: performance.now(), message: `Applied ${cues.length} caption lines` })
           }}
@@ -1087,7 +1383,7 @@ export function Editor({
       {reviewHighlights && (
         <Modal title="Review highlights" close={() => setReviewHighlights(false)}>
           <p className="note">
-            Loudest moments based on your audio track. Jump in to preview or trim directly around a clip.
+            Loudest moments based on your selected audio tracks. Jump in to preview or trim directly around a clip.
           </p>
           {!foundHighlights?.length && <p>No standout loud moments were found in this clip.</p>}
           {(foundHighlights || []).map((h, i) => (
@@ -1106,6 +1402,7 @@ export function Editor({
               <button
                 className="secondary"
                 onClick={() => {
+                  checkpoint()
                   update({ start: h.start, end: h.end, cuts: [] })
                   seek(h.start)
                   setReviewHighlights(false)
@@ -1148,7 +1445,7 @@ export function Editor({
               </button>
               <button
                 className="secondary"
-                disabled={edit.cuts.length >= 15}
+                disabled={edit.cuts.length >= maxCuts}
                 onClick={() => addCut(start, end)}
               >
                 Cut
@@ -1192,13 +1489,15 @@ export function Editor({
                 />
               )
             ) : (
-              <Success />
+              <Success saved={savedOk} />
             )}
             <h2>
               <CheckCircle2 />{' '}
               {splitOutputs
-                ? `${splitOutputs.length} × ≤ ${output.target} MB`
-                : `${mb(output.bytes)} / ${output.target} MB`}
+                ? `${splitOutputs.length} × ≤ ${output.target} ${unit}`
+                : qualityMode
+                  ? mb(output.bytes, prefs.useMiB)
+                  : `${mb(output.bytes, prefs.useMiB)} / ${output.target} ${unit}`}
             </h2>
             <p>
               {splitOutputs
@@ -1208,7 +1507,7 @@ export function Editor({
                   )} total`
                 : `${output.width} × ${output.height} · ${time(output.duration, true)}`}{' '}
               · {outFormat.label} {output.codec !== 'gif' && output.ext.toUpperCase()} ·{' '}
-              {devices[output.device]}
+              {output.copied ? 'Original kept, no re-encoding' : devices[output.device]}
             </p>
             {output.captionsEmpty && <small>No speech detected for captions.</small>}
           </div>
@@ -1231,7 +1530,7 @@ export function Editor({
                     <span>
                       <strong>{part.name}</strong>
                       <small>
-                        {mb(part.bytes)} · {time(part.duration, true)}
+                        {mb(part.bytes, prefs.useMiB)} · {time(part.duration, true)}
                       </small>
                     </span>
                     <GripVertical />

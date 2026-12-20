@@ -90,6 +90,21 @@ video {
 .fallback {
   position: absolute;
 }
+/* Shown over the player while the playback copy is made in the background. */
+.frame .preparing {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  padding: 16px;
+  text-align: center;
+  color: #f3f9fb;
+  background: rgb(11 23 40 / 82%);
+}
+.frame .preparing small {
+  opacity: 0.78;
+}
 .cropFrame,
 .cropBox,
 .layer,
@@ -1354,4 +1369,37 @@ dialog:has(.splitResults) {
   min-height: 40px;
   font-size: 14.5px;
   padding: 8px 16px;
+}
+.quickPresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.presetChip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #b9cfd8;
+  background: #f2f8fb;
+  color: #1f445c;
+  cursor: pointer;
+}
+.presetChip:hover {
+  background: #e1f1f7;
+}
+.fadeRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.trackDenoise {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #4f6d7b;
+  white-space: nowrap;
+  margin-left: 4px;
 }

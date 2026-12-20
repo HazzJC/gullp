@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react'
+
 // Layered, cut-paper headlands leave the centre of the bay open for the drop target.
 function Pine({ x, y, size }: { x: number; y: number; size: number }) {
   return (
@@ -46,6 +48,63 @@ function Breaker({ transform, period, offset }: { transform: string; period: num
   )
 }
 
+function RockCrab() {
+  return (
+    <g transform="translate(67 586) rotate(11) scale(.85)">
+      <ellipse rx="32" ry="4" fill="#112e43" opacity=".45" />
+      {[-1, 1].map((side) => (
+        <g key={side} transform={`scale(${side} 1)`}>
+          <path fill="none" stroke="#d84931" strokeWidth="4" d="M8-9 21-8 23 0M13-14 27-11 31-3" />
+          <g transform="translate(14 -14)">
+            <g className="pincer" style={{ animationDelay: side > 0 ? '-.22s' : '0s' }}>
+              <path fill="#d44128" d="M0 2 13-2 20-18 14-19 10-7 0-5Z" />
+              <path fill="#ff6538" d="M11-10 9-19 15-27 16-18 25-24 26-16 19-9Z" />
+              <path fill="#ff9e5a" d="M9-19 15-27 13-18 11-15Z" />
+            </g>
+          </g>
+        </g>
+      ))}
+      <path fill="#e0442b" d="M-19-14 -10-21H11L19-14 15-6 6-2H-8L-16-7Z" />
+      <path fill="#ff7849" d="M-19-14 -10-21H11L19-14 10-8H-11Z" />
+      <g className="crabEyes">
+        {[-8, 8].map((x) => (
+          <g key={x} transform={`translate(${x} -22)`}>
+            <circle r="6" fill="#fff8da" />
+            <circle cx="1.5" r="3" fill="#152743" />
+          </g>
+        ))}
+      </g>
+      <path d="M-4-14Q0-9 4-14" fill="none" stroke="#7f302a" strokeWidth="2" />
+    </g>
+  )
+}
+
+// Local waterline at y=0. The fish land at x=132.
+function Skipper({ transform, delay }: { transform: string; delay: number }) {
+  return (
+    <g transform={transform} className="skipper" style={{ '--start': delay + 's' } as CSSProperties}>
+      <g clipPath="url(#aboveWater)">
+        <g className="fish">
+          <path fill="currentColor" d="M-15 0 -24-9 -22 0 -24 8ZM-5-5 -8-11 5-8 10 0Z" />
+          <path fill="currentColor" d="M-17 0Q0-18 17 0Q0 15-17 0" />
+          <path fill="#fff6cd" d="M-14 1Q1 6 17 0Q1 15-14 1" />
+          <path fill="#fff6cd" opacity=".8" d="M-6-6 -2-8 2 4H-3Z" />
+          <circle cx="9" cy="-2" r="2" fill="#183b53" />
+        </g>
+      </g>
+      {[0, 132].map((x) => (
+        <g key={x} transform={`translate(${x} 0)`} fill="#dbfff8">
+          <ellipse className="fishRing" rx="36" ry="5" stroke="#dbfff8" strokeWidth="2" fill="none" />
+          <path
+            className="fishDrops"
+            d="M-8 0 -22-12 -15-11ZM-3-6 -9-21 -4-18ZM4 0 14-16 18-16ZM12 1 25-6 21-2Z"
+          />
+        </g>
+      ))}
+    </g>
+  )
+}
+
 function NightSky() {
   const stars = [
     [74, 102],
@@ -83,6 +142,16 @@ function NightSky() {
   ]
   return (
     <g className="nightSky">
+      <g className="aurora" fill="url(#northernLights)">
+        <path d="M-80-20H940Q619 2 389 134T-80 252Z" />
+        <path opacity=".6" d="M-80-20H795Q508 23 259 161L-80 207Z" />
+      </g>
+      <g transform="translate(568 12) rotate(-23)">
+        <g className="meteor">
+          <path fill="url(#beam)" d="M0-2 154 0 0 2Z" />
+          <circle r="2.8" fill="#fffbe3" />
+        </g>
+      </g>
       <g fill="#fff3d6">
         {stars.map(([x, y], i) =>
           i % 5 === 0 ? (
@@ -167,6 +236,18 @@ export function Shore() {
   return (
     <svg aria-hidden className="shore" viewBox="0 0 1440 700" preserveAspectRatio="none">
       <defs>
+        <clipPath id="aboveWater">
+          <path d="M-32 0v-90h200V0Z" />
+        </clipPath>
+        <linearGradient id="northernLights" x1=".46" y1=".2" x2=".54" y2=".88">
+          <stop stopColor="#367cc7" stopOpacity="0" />
+          <stop offset=".6" stopColor="#37eac9" stopOpacity=".14" />
+          <stop offset="1" stopColor="#75fddd" stopOpacity=".44" />
+        </linearGradient>
+        <radialGradient id="daylight">
+          <stop stopColor="#fff6ba" stopOpacity=".95" />
+          <stop offset="1" stopColor="#ffecb3" stopOpacity="0" />
+        </radialGradient>
         <radialGradient id="moonlight">
           <stop stopColor="#fff2d2" stopOpacity=".32" />
           <stop offset="1" stopColor="#93bbff" stopOpacity="0" />
@@ -187,9 +268,9 @@ export function Shore() {
           <stop offset="1" stopColor="#ffdf83" stopOpacity="0" />
         </radialGradient>
         <linearGradient id="sky" x2="0" y2="1">
-          <stop stopColor="#70c6f0" />
-          <stop offset=".54" stopColor="#d2eff6" />
-          <stop offset="1" stopColor="#ffe5b6" />
+          <stop stopColor="#5eb9ea" />
+          <stop offset=".54" stopColor="#c4edf8" />
+          <stop offset="1" stopColor="#ffdfae" />
         </linearGradient>
         <linearGradient id="water" x2=".06" y2="1">
           <stop stopColor="#65d9cd" />
@@ -209,12 +290,17 @@ export function Shore() {
       </defs>
       <path fill="url(#sky)" d="M0 0h1440v529H0z" />
       <ellipse className="horizonGlow" cx="1177" cy="488" rx="415" ry="215" fill="url(#lastLight)" />
+      <circle className="sunHalo" cx="1177" cy="288" r="293" fill="url(#daylight)" />
       <g className="settingSun">
         <circle cx="1177" cy="288" r="88" fill="#ffda8b" opacity=".17" />
         <circle cx="1177" cy="288" r="65" fill="#ffe5a3" />
         <circle cx="1177" cy="288" r="58" fill="#ffcb61" />
       </g>
       <NightSky />
+      <g className="cirrus" fill="#fffef1">
+        <path d="M-30 115 275 80 175 105 360 103 108 121Z M311 92 481 71 398 89Z" />
+        <path d="M997 161 1279 120 1208 140 1485 114 1485 141 1216 145Z M1310 172 1450 150 1450 161Z" />
+      </g>
       <g className="clouds">
         <use href="#cloud" transform="translate(-92 149) scale(1.36 1.2)" opacity=".87" />
         <use href="#cloud" transform="translate(1287 215) scale(1.45 1.42)" opacity=".96" />
@@ -248,6 +334,24 @@ export function Shore() {
       />
       <path className="ridge near" fill="#689aaa" d="m1070 530 125-29 44-25 63-16 40-32 42-6 56-35v146Z" />
       <path className="ridge closest" fill="#598c97" d="m1170 522 134-60 29 16 61-12 46-45v110Z" />
+      <g className="village">
+        <path fill="#557e82" d="m1185 520 31-18 34-8 30-13 33-4 30 43Z" />
+        {[
+          [1270, 492, 1],
+          [1304, 480, 0.84],
+          [1210, 515, 0.72],
+          [1240, 510, 0.86],
+          [1286, 514, 1.1],
+          [1324, 505, 0.8],
+        ].map(([x, y, s]) => (
+          <g key={x} transform={`translate(${x} ${y}) scale(${s})`}>
+            <path fill="#ffe6b5" d="M-16 0v-16H4l7-8 8 8V0Z" />
+            <path fill="#b59482" d="M-16 0v-16H3V0Z" />
+            <path fill="#e2714c" d="M-19-15 -11-25H12L21-15H17L11-22 5-15Z" />
+            <path className="cottageLights" fill="#485f73" d="M-12-11h5v6h-5Zm21 0h5v8H9Z" />
+          </g>
+        ))}
+      </g>
       <path fill="url(#water)" d="M0 520H1440V700H0Z" />
       <path
         fill="url(#sunpath)"
@@ -299,6 +403,28 @@ export function Shore() {
         />
       </g>
       <Headland />
+      <g className="seaGlints" fill="#fff8cd">
+        {[
+          [356, 592],
+          [412, 573],
+          [785, 620],
+          [815, 604],
+          [963, 551],
+          [1208, 562],
+          [1246, 537],
+          [1183, 611],
+          [391, 656],
+        ].map(([x, y], i) => (
+          <g key={x} transform={`translate(${x} ${y}) scale(${0.65 + (i % 3) * 0.19})`}>
+            <path
+              style={{ animationDelay: -i * 1.73 + 's' }}
+              d="M0-8 1.7-1.5 10 0 1.7 1.5 0 8-1.7 1.5-10 0-1.7-1.5Z"
+            />
+          </g>
+        ))}
+      </g>
+      <Skipper transform="translate(486 643)" delay={1.4} />
+      <Skipper transform="translate(456 652) scale(.7)" delay={1.8} />
       <g className="windows" fill="#ffd478">
         <path d="M88 427h7v8h-7Zm74-85h4v6h-4Zm11 44h4v10h-4Zm-19-79h7v13h-7Zm10 0h10v13h-10Z" />
         <circle cx="91" cy="431" r="18" fill="url(#lamp)" opacity=".63" />
@@ -365,6 +491,7 @@ export function Shore() {
         <path fill="#94a487" d="m0 572 87 17 65 43-57-27Z" />
         <path fill="#153649" d="m0 630 121 37 55-1 52 34H0Z" />
       </g>
+      <RockCrab />
     </svg>
   )
 }

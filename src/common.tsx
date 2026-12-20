@@ -29,7 +29,7 @@ export function Modal({
       <div className="dialogTop">
         <h2>{title}</h2>
         {close && (
-          <button className="icon" title="Close" onClick={close}>
+          <button type="button" className="icon" title="Close" onClick={close}>
             <X />
           </button>
         )}
@@ -96,11 +96,14 @@ export function Targets({
   value,
   change,
   mini = false,
+  useMiB = false,
 }: {
   value: number
   change: (n: number) => void
   mini?: boolean
+  useMiB?: boolean
 }) {
+  const unit = useMiB ? 'MiB' : 'MB'
   const custom = ![10, 50, 500].includes(value)
   const input = useRef<HTMLInputElement>(null)
   // Undo, redo and restored preferences also change the field outside typing.
@@ -128,7 +131,9 @@ export function Targets({
               if (input.current) input.current.value = ''
             }}
           >
-            <span>{n} MB</span>
+            <span>
+              {n} {unit}
+            </span>
             {!mini && <small>{['Discord Free', 'Nitro Basic', 'Nitro'][i]}</small>}
             {!mini && value === n && <CheckCircle2 size={19} />}
           </button>
@@ -141,12 +146,17 @@ export function Targets({
             step=".1"
             max="100000"
             placeholder="Custom"
-            title="Custom size in MB"
-            aria-label="Custom size in MB"
+            title={`Custom size in ${unit}`}
+            aria-label={`Custom size in ${unit}`}
             defaultValue={custom ? value : ''}
-            onChange={(e) => change(+e.target.value)}
+            onChange={(e) => {
+              const raw = e.target.value.trim()
+              if (!raw) return
+              const parsed = Number(raw)
+              if (Number.isFinite(parsed) && parsed > 0) change(parsed)
+            }}
           />
-          <span>MB</span>
+          <span>{unit}</span>
         </label>
       </div>
     </div>

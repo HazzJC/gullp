@@ -12,6 +12,7 @@ import {
 } from './model'
 import { Modal } from './common'
 
+type CacheMeta = { key: string; cached: boolean }
 type Props = {
   cues: CaptionCue[]
   settings: CaptionSettings
@@ -20,8 +21,8 @@ type Props = {
   model: ModelStatus
   stale: boolean
   cached: boolean
-  onSave: (cues: CaptionCue[], settings: CaptionSettings) => void
-  onRetranscribe: (settings: CaptionSettings) => Promise<CaptionCue[] | undefined>
+  onSave: (cues: CaptionCue[], settings: CaptionSettings, meta?: CacheMeta) => void
+  onRetranscribe: (settings: CaptionSettings) => Promise<{ cues: CaptionCue[]; meta: CacheMeta } | undefined>
   onExportSrt: (cues: CaptionCue[]) => void
   close: () => void
 }
@@ -48,6 +49,7 @@ export function CaptionsModal({
   const [cues, setCues] = useState<CaptionCue[]>(() => initialCues.map((c) => ({ ...c })))
   const [settings, setSettings] = useState<CaptionSettings>({ ...initialSettings })
   const [transcribing, setTranscribing] = useState(false)
+  const [pendingMeta, setPendingMeta] = useState<CacheMeta>()
   const nextId = () => cues.reduce((m, c) => Math.max(m, c.id), 0) + 1
 
   function updateCue(id: number, patch: Partial<CaptionCue>) {
@@ -56,7 +58,7 @@ export function CaptionsModal({
 
   function addCue() {
     const last = cues.at(-1)
-    const start = last ? Math.min(duration - 0.5, last.end + 0.1) : Math.min(Math.max(0, at), Math.max(0, duration - 1))
+    const start = last ? Math.min(Math.max(0, duration - 0.5), last.end + 0.1) : Math.min(Math.max(0, at), Math.max(0, duration - 1))
     const end = Math.min(Math.max(start + 1.5, start + 0.5), Math.max(start + 0.5, duration))
     setCues((prev) => [
       ...prev,
@@ -68,14 +70,34 @@ export function CaptionsModal({
     setTranscribing(true)
     try {
       const fresh = await onRetranscribe(settings)
-      if (fresh) setCues(fresh.map((c) => ({ ...c })))
+      if (fresh) {
+        setCues(fresh.cues.map((c) => ({ ...c })))
+        setPendingMeta(fresh.meta)
+      }
     } finally {
       setTranscribing(false)
     }
   }
 
+  function save() {
+    const normalized = cues
+      .map((c) => {
+        const start = Math.max(0, Number(c.start) || 0)
+        const rawEnd = Math.max(0, Number(c.end) || 0)
+        return {
+          ...c,
+          start: +start.toFixed(3),
+          end: +(rawEnd > start ? rawEnd : start + 0.1).toFixed(3),
+          text: c.text.trim(),
+        }
+      })
+      .filter((c) => c.text)
+      .sort((a, b) => a.start - b.start)
+    onSave(normalized, settings, pendingMeta)
+  }
+
   const previewText = cues.find((c) => c.text.trim())?.text.trim() || 'Nice clutch, let’s go!'
-  const langChanged = settings.language !== initialSettings.language
+  const langChanged = !pendingMeta && settings.language !== initialSettings.language
 
   return (
     <Modal title="Edit captions" wide close={transcribing ? undefined : close}>
@@ -145,8 +167,10 @@ export function CaptionsModal({
       <div className="captionMeta">
         <small>
           {model.active === 'base' ? 'Whisper Base' : 'Whisper Tiny'}
-          {cached ? ' · Cached for fast previews & splits' : ''}
-          {stale || langChanged ? ' · Timestamps or language changed — re-transcribe to update.' : ''}
+          {(pendingMeta ? pendingMeta.cached : cached) ? ' · Cached (1× base time)' : ' · 1× base timeline'}
+          {stale || langChanged
+            ? ' · Changed — click Re-transcribe to regenerate, or Apply to keep your edited lines.'
+            : ''}
         </small>
         <button
           type="button"
@@ -232,7 +256,7 @@ export function CaptionsModal({
           <button type="button" className="secondary" onClick={close}>
             Cancel
           </button>
-          <button type="button" className="primary" onClick={() => onSave(cues, settings)}>
+          <button type="button" className="primary" onClick={save}>
             <Check />
             Apply captions
           </button>

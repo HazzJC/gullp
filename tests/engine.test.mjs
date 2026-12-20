@@ -16,9 +16,10 @@ import {
   waveform,
   highlights,
   subtitleStyle,
+  filterPath,
 } from '../desktop/engine.mjs'
 import { kept, excerpt, plan, pickDevice, sliceSpans, splitCount } from '../desktop/plan.mjs'
-import { parseSrt, formatSrt, sliceSrt, spanOffset } from '../desktop/srt.mjs'
+import { parseSrt, formatSrt, scaleCues, sliceSrt, spanOffset } from '../desktop/srt.mjs'
 
 // Use the bundled FFmpeg when it has been downloaded, like the app does.
 const exe = process.platform === 'win32' ? '.exe' : ''
@@ -633,4 +634,331 @@ test('HEVC and full-range MP4 skip proxy; MKV remuxes video and audio without re
   const forcedProbe = await probe(forced)
   assert.equal(forcedProbe.codec, 'h264')
   assert.equal(forcedProbe.audioTracks[0].codec, 'aac')
+})
+
+test('review fixes: filterPath apostrophe, sourceRate, GIF overshoot, SRT, CRF, fades, single-input, and multi-track scan', async (t) => {
+  // 1. sourceRate & GIF overshoot & MiB & speed & CRF mode
+  const lowSrc = { width: 1280, height: 720, sar: 1, fps: 30, bytes: 100_000, duration: 10, audio: true, audioTracks: [{}] }
+  const lowPlan = plan(lowSrc, { ...edit, end: 10, target: 50, audio: 192 })
+  assert.ok(lowPlan.bitrate > 32 && lowPlan.valid, 'low source bitrate must not collapse to 32 kbps')
+
+  const av1Src = { width: 1920, height: 1080, sar: 1, fps: 60, codec: 'av1', bytes: 4_000_000, duration: 30, audio: true, audioTracks: [{}] }
+  const av1ToH264 = plan(av1Src, { ...edit, end: 30, target: 10, codec: 'h264' })
+  assert.ok(av1ToH264.bitrate > 1500 && av1ToH264.outputH >= 540, JSON.stringify(av1ToH264))
+
+  const forcedGif = plan(base, { ...edit, end: 15, target: 1, codec: 'gif', height: 720, fps: 24 })
+  assert.ok(forcedGif.estimate > 1, 'GIF estimate must show overshoot instead of clamping to target')
+  assert.equal(forcedGif.valid, false)
+
+  const mibPlan = plan(base, { ...edit, useMiB: true })
+  const mbPlan = plan(base, { ...edit, useMiB: false })
+  assert.ok(mibPlan.bitrate > mbPlan.bitrate)
+
+  const crfPlan = plan(base, { ...edit, mode: 'quality', crf: 22 })
+  assert.equal(crfPlan.mode, 'quality')
+  assert.equal(crfPlan.valid, true)
+  assert.equal(splitCount(base, { ...edit, mode: 'quality', crf: 22 }), 0)
+
+  const slowMo = plan(base, { ...edit, speed: 0.5 })
+  assert.equal(slowMo.duration, base.duration * 2)
+
+  // 2. SRT hardening & scaleCues
+  const messySrt = '1\n00:00:01,000 --> 00:00:03,000\nLine A\n \n2\n00:01:60,000 --> 00:02:05,000\nBad time\n\n3\n00:00:04,000 --> 00:00:06,000\nLine B'
+  const parsed = parseSrt(messySrt)
+  assert.equal(parsed.length, 2)
+  assert.deepEqual(parsed.map((c) => c.text), ['Line A', 'Line B'])
+  assert.equal(formatSrt([{ id: 1, start: 0, end: 2, text: 'Top\n\nBottom' }]).includes('\n\nBottom'), false)
+  const scaled = scaleCues([{ id: 1, start: 2, end: 6, text: 'Hi' }], 2)
+  assert.equal(scaled[0].start, 1)
+  assert.equal(scaled[0].end, 3)
+
+  // 3. filterPath escaping with apostrophe & special chars
+  assert.ok(filterPath("C:\\Users\\O'Brien\\cap.srt").includes("'\\\\\\''"))
+
+  // 4. Real encodes: path with apostrophe + captions, CRF mode + fades, single-input (>4 spans), multi-track scan, VP9 MKV remux, 10-bit H.264 proxy
+  const file = await fixture(t)
+  const trickyDir = path.join(file('root'), "o'brien[1];a,b")
+  const { mkdir } = await import('node:fs/promises')
+  await mkdir(trickyDir, { recursive: true })
+  const src = path.join(trickyDir, 'clip.mp4')
+  generate(
+    '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=6',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:d=6',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
+    src
+  )
+  const s = await probe(src)
+  const outCap = path.join(trickyDir, 'cap-out.mp4')
+  const capRes = await encode(
+    src,
+    s,
+    {
+      ...edit,
+      end: 6,
+      target: 1,
+      mode: 'quality',
+      crf: 28,
+      fadeIn: 0.3,
+      fadeOut: 0.3,
+      captions: true,
+      captionCues: [{ id: 1, start: 0.2, end: 2.5, text: "O'Brien clutch!" }],
+      device: 'cpu',
+    },
+    outCap,
+    null,
+    undefined,
+    ignore
+  )
+  assert.ok(capRes.bytes > 0 && Math.abs(capRes.duration - 6) < 0.2)
+
+  // Single-input multi-span (>4 cuts, high keep ratio)
+  const manyCuts = [
+    [0.5, 0.7],
+    [1.2, 1.4],
+    [2.0, 2.2],
+    [3.0, 3.2],
+    [4.0, 4.2],
+  ]
+  const multiOut = file('many-cuts.mp4')
+  const multiRes = await encode(
+    src,
+    s,
+    { ...edit, end: 6, target: 0.5, cuts: manyCuts, device: 'cpu' },
+    multiOut,
+    null,
+    undefined,
+    ignore
+  )
+  assert.ok(multiRes.bytes <= 500000 && Math.abs(multiRes.duration - 5.0) < 0.25)
+
+  // Multi-track silence scan: track 0 silent, track 1 tone -> combined [0, 1] should NOT report silence
+  const twoTrack = file('two-track.mkv')
+  generate(
+    '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=10:d=4',
+    '-f', 'lavfi', '-i', 'anullsrc=d=4',
+    '-f', 'lavfi', '-i', 'sine=frequency=600:d=4',
+    '-map', '0', '-map', '1', '-map', '2',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
+    twoTrack
+  )
+  const ttSource = await probe(twoTrack)
+  const t0Scan = await scan(twoTrack, ttSource, undefined, ignore, [0])
+  const bothScan = await scan(twoTrack, ttSource, undefined, ignore, [0, 1])
+  assert.ok(t0Scan.some((r) => r.kind === 'silence'))
+  assert.equal(bothScan.some((r) => r.kind === 'silence'), false)
+
+  // VP9 + Opus in MKV should remux to WebM without re-encoding
+  const vp9Mkv = file('vp9.mkv')
+  generate(
+    '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=10:d=1.5',
+    '-f', 'lavfi', '-i', 'sine=d=1.5',
+    '-c:v', 'libvpx-vp9', '-c:a', 'libopus',
+    vp9Mkv
+  )
+  const vp9Source = await probe(vp9Mkv)
+  assert.equal(vp9Source.canRemux, true)
+  assert.equal(vp9Source.proxyExt, 'webm')
+  const remuxWebm = await proxy(vp9Mkv, vp9Source, file('playback.mp4'), undefined, ignore)
+  assert.ok(remuxWebm.endsWith('.webm'))
+  assert.equal((await probe(remuxWebm)).codec, 'vp9')
+  const { readFileSync } = await import('node:fs')
+  assert.ok(readFileSync(remuxWebm).length > 0)
+
+  // 10-bit H.264 must require proxy
+  const h264Ten = file('hi10p.mp4')
+  generate(
+    '-f', 'lavfi', '-i', 'testsrc2=s=160x90:r=10:d=1',
+    '-pix_fmt', 'yuv420p10le', '-c:v', 'libx264', '-preset', 'ultrafast',
+    h264Ten
+  )
+  assert.equal((await probe(h264Ten)).proxy, true)
+})
+
+test('preview always emits a frame-matched reference video for direct, trimmed and cut edits', async (t) => {
+  const file = await fixture(t)
+  const src = file('ref-src.mp4')
+  generate(
+    '-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=5',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:d=5',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
+    src
+  )
+  const s = await probe(src)
+
+  // Trimmed start, 1x speed, matching 30 fps -> still emits frame-matched before.mp4.
+  const direct = await encode(
+    src,
+    s,
+    { ...edit, start: 1.2, end: 5, target: 0.5, sampleLength: 3, device: 'cpu' },
+    file('direct-prev.mp4'),
+    1.2,
+    undefined,
+    ignore
+  )
+  assert.ok(direct.beforeFile && existsSync(direct.beforeFile), 'expected matched before.mp4 for trimmed preview')
+  assert.ok(direct.quality && direct.quality.score >= 0)
+  assert.equal(direct.frameRate, 30)
+  assert.ok(direct.crop && direct.crop.w === 640 && direct.crop.h === 360)
+  const directBefore = await probe(direct.beforeFile)
+  assert.ok(Math.abs(directBefore.duration - direct.duration) < 0.1)
+
+  // Cut + 2x speed -> piggybacks frame-matched before.mp4 onto measureQuality.
+  const matched = await encode(
+    src,
+    s,
+    {
+      ...edit,
+      end: 5,
+      cuts: [[1, 2]],
+      speed: 2,
+      target: 0.5,
+      sampleLength: 2,
+      crop: { x: 0.25, y: 0, w: 0.5, h: 1 },
+      device: 'cpu',
+    },
+    file('matched-prev.mp4'),
+    0,
+    undefined,
+    ignore
+  )
+  assert.ok(matched.beforeFile && existsSync(matched.beforeFile), 'expected matched before.mp4')
+  assert.ok(matched.quality && matched.quality.score >= 0)
+  const beforeProbe = await probe(matched.beforeFile)
+  assert.equal(beforeProbe.width, 320)
+  assert.equal(beforeProbe.height, 360)
+  assert.ok(Math.abs(beforeProbe.duration - matched.duration) < 0.1)
+  assert.equal(beforeProbe.audio, false)
+})
+
+test('planner: auto 60 fps, keep-original, Opus audio, span grouping and CPU presets', async () => {
+  const { groupSpans, maxCuts } = await import('../desktop/plan.mjs')
+  const { cpuPresets } = await import('../desktop/engine.mjs')
+  // A high-bitrate 60 fps recording: 60 fps when the budget keeps the resolution, 30 otherwise.
+  const shadowplay = { ...base, bytes: 3.75e9, duration: 600, codec: 'h264' }
+  const smooth = plan(shadowplay, { ...edit, end: 30, target: 50 })
+  assert.equal(smooth.frameRate, 60)
+  assert.equal(smooth.outputH, 1080)
+  assert.equal(plan(shadowplay, { ...edit, end: 60, target: 50 }).frameRate, 30)
+  assert.equal(plan(shadowplay, { ...edit, end: 30, target: 50, fps: 30 }).frameRate, 30)
+  assert.equal(plan(base, edit).frameRate, 30, 'tight budgets stay at 30 fps')
+
+  // Keep the original only when it fits and nothing changes the picture or sound.
+  const small = {
+    ...base,
+    bytes: 8e6,
+    duration: 20,
+    codec: 'h264',
+    videoCopy: true,
+    audioTracks: [{ codec: 'aac', channels: 2 }],
+  }
+  const fit = { ...edit, end: 20, target: 10, codec: 'h264', keepOriginal: true }
+  assert.equal(plan(small, fit).copy, true)
+  assert.equal(plan(small, fit).valid, true)
+  assert.ok(Math.abs(plan(small, fit).estimate - 8) < 0.01)
+  assert.equal(plan(small, { ...fit, start: 2, end: 15 }).copy, true)
+  assert.equal(plan(small, { ...fit, keepOriginal: false }).copy, false)
+  assert.equal(plan(small, { ...fit, cuts: [[5, 6]] }).copy, false)
+  assert.equal(plan(small, { ...fit, crop: { x: 0, y: 0, w: 0.5, h: 1 } }).copy, false)
+  assert.equal(plan(small, { ...fit, speed: 2 }).copy, false)
+  assert.equal(plan(small, { ...fit, codec: 'hevc' }).copy, false)
+  assert.equal(plan(small, { ...fit, target: 7 }).copy, false)
+  assert.equal(plan(small, { ...fit, trackVolumes: { 0: 150 } }).copy, false)
+  assert.equal(splitCount(small, fit), 0)
+
+  // Opus needs fewer audio bits than AAC for the same budget.
+  assert.ok(plan(base, { ...edit, codec: 'vp9' }).sound < plan(base, edit).sound)
+
+  // Nearby spans share an input; long gaps start a new one; inputs are capped.
+  const groups = groupSpans([
+    [0, 5],
+    [8, 10],
+    [40, 45],
+    [46, 50],
+    [200, 210],
+  ])
+  assert.deepEqual(
+    groups.map((g) => g.spans.length),
+    [2, 2, 1]
+  )
+  const many = Array.from({ length: 40 }, (_, i) => [i * 30, i * 30 + 5])
+  assert.ok(groupSpans(many).length <= 6)
+  assert.equal(groupSpans(many).flatMap((g) => g.spans).length, 40)
+  assert.ok(maxCuts >= 50)
+
+  assert.equal(cpuPresets(500, false).x264, 'medium')
+  assert.equal(cpuPresets(50000, false).x264, 'veryfast')
+  assert.equal(cpuPresets(50000, true).x264, 'medium')
+})
+
+test('many cuts in one two-pass encode, keep-original copies and HDR tone mapping', async (t) => {
+  const file = await fixture(t)
+  const input = file('long take.mp4')
+  generate(
+    ...['-f', 'lavfi', '-i', 'testsrc2=s=640x360:r=30:d=24', '-f', 'lavfi', '-i', 'sine=d=24'],
+    ...['-c:v', 'libx264', '-preset', 'ultrafast', '-g', '30', '-c:a', 'aac', input]
+  )
+  const s = await probe(input)
+  assert.equal(s.videoCopy, true)
+
+  // 30 cuts: grouped inputs with audio, two CPU passes with identical frame counts.
+  const cuts = Array.from({ length: 30 }, (_, i) => [0.5 + i * 0.75, 0.75 + i * 0.75])
+  const kept = 24 - cuts.length * 0.25
+  const many = await encode(
+    input,
+    s,
+    { ...edit, end: 24, cuts, target: 1.2, device: 'cpu' },
+    file('many cuts.mp4'),
+    null,
+    undefined,
+    ignore
+  )
+  assert.ok(many.bytes <= 1.2e6, 'bytes ' + many.bytes)
+  assert.ok(Math.abs(many.duration - kept) < 0.15, 'duration ' + many.duration)
+  assert.ok((await probe(file('many cuts.mp4'))).audio)
+
+  // Whole and trimmed copies keep the original streams; a cut forces a re-encode.
+  const fit = { ...edit, end: 24, target: 50, codec: 'h264', keepOriginal: true }
+  const whole = await encode(input, s, fit, file('whole.mp4'), null, undefined, ignore)
+  assert.equal(whole.copied, true)
+  assert.ok(Math.abs(whole.duration - 24) < 0.1)
+  const trimmed = await encode(input, s, { ...fit, start: 4.4, end: 13.6 }, file('trim.mp4'), null, undefined, ignore)
+  assert.equal(trimmed.copied, true)
+  assert.ok(Math.abs(trimmed.duration - 9.2) < 0.1, 'trimmed duration ' + trimmed.duration)
+  assert.ok(trimmed.bytes < whole.bytes)
+  const cut = await encode(input, s, { ...fit, cuts: [[5, 6]], device: 'cpu' }, file('cut.mp4'), null, undefined, ignore)
+  assert.ok(!cut.copied && Math.abs(cut.duration - 23) < 0.1)
+  // Previews always re-encode so they can be compared.
+  const preview = await encode(input, s, { ...fit, sampleLength: 2, device: 'cpu' }, file('p.mp4'), 3, undefined, ignore)
+  assert.ok(!preview.copied && Math.abs(preview.duration - 2) < 0.1)
+
+  // HDR (PQ) sources tone map after the downscale and come out as SDR BT.709.
+  const hdr = file('hdr.mp4')
+  generate(
+    '-f',
+    'lavfi',
+    '-i',
+    'testsrc2=s=1280x720:r=30:d=2,format=yuv420p10le,setparams=color_trc=smpte2084:color_primaries=bt2020:colorspace=bt2020nc',
+    ...['-c:v', 'libx265', '-x265-params', 'log-level=error', '-pix_fmt', 'yuv420p10le'],
+    ...['-color_trc', 'smpte2084', '-color_primaries', 'bt2020', '-colorspace', 'bt2020nc', hdr]
+  )
+  const hs = await probe(hdr)
+  assert.equal(hs.hdr, true)
+  const sdr = await encode(hdr, hs, { ...edit, end: 2, target: 0.3, device: 'cpu' }, file('sdr.mp4'), null, undefined, ignore)
+  const out = await probe(file('sdr.mp4'))
+  assert.ok(sdr.bytes <= 300000 && out.hdr === false)
+})
+
+test('NVENC exports of heavy sources decode with CUDA', async (t) => {
+  const found = await detect()
+  if (!found.nvidia?.includes('hevc')) return t.skip('No NVIDIA HEVC encoder on this machine')
+  const file = await fixture(t)
+  const input = file('heavy.mp4')
+  generate(
+    ...['-f', 'lavfi', '-i', 'testsrc2=s=2560x1440:r=30:d=2', '-c:v', 'hevc_nvenc', '-tag:v', 'hvc1', input]
+  )
+  const s = await probe(input)
+  const r = await encode(input, s, { ...edit, end: 2, target: 1, device: 'nvidia' }, file('out.mp4'), null, undefined, ignore)
+  assert.ok(r.device === 'nvidia' && !r.fallback && r.bytes <= 1e6)
+  const found2 = await scan(input, s, undefined, ignore)
+  assert.ok(Array.isArray(found2))
 })

@@ -12,18 +12,27 @@ export type Source = {
   audio: boolean
   audioTracks: Track[]
   proxy: boolean
+  proxyExt?: 'mp4' | 'webm'
   hdr: boolean
   url: string
+  // Identifies this load. The playback copy is made in the background while `preparing` is true.
+  id?: string
+  preparing?: boolean
 }
 export type Crop = { x: number; y: number; w: number; h: number }
 export type Codec = 'h264' | 'hevc' | 'av1' | 'vp9' | 'gif'
 export type Device = 'nvidia' | 'amd' | 'intel' | 'apple' | 'windows' | 'cpu'
+export type Speed = 0.5 | 1 | 1.25 | 1.5 | 2 | 4
+export type EncodeMode = 'size' | 'quality'
 export type Prefs = {
   slow: boolean
   sampleLength: number
   codec: Codec
   encoder: 'auto' | Device
   notify: boolean
+  useMiB: boolean
+  whisperGpu: boolean
+  keepOriginal: boolean
 }
 export type CaptionModelId = 'tiny' | 'base'
 export type CaptionSize = 'small' | 'medium' | 'large'
@@ -43,6 +52,8 @@ export type Edit = Prefs & {
   cuts: Span[]
   crop: Crop
   target: number
+  mode: EncodeMode
+  crf: number
   rate: number
   height: number
   fps: number
@@ -51,11 +62,15 @@ export type Edit = Prefs & {
   tracks: number[]
   trackVolumes: Record<number, number>
   denoise: boolean
+  denoiseTracks: number[]
   normalize: boolean
-  speed: 1 | 1.5 | 2
+  fadeIn: number
+  fadeOut: number
+  speed: Speed
   captions: boolean
   captionSettings: CaptionSettings
   captionCues?: CaptionCue[]
+  cuesAtBaseSpeed?: boolean
   device?: Device
 }
 export type Status = {
@@ -75,13 +90,19 @@ export type ModelStatus = {
   size: number
   models: Record<CaptionModelId, CaptionModelInfo>
 }
-export type QualityScore = { score: number; metric: 'VMAF' | 'SSIM' }
+export type QualityScore = { score: number; metric: 'VMAF' | 'SSIM'; captioned?: boolean }
 export type Result = {
   width: number
   height: number
   target: number
   id?: string
   url: string
+  beforeUrl?: string
+  beforeWidth?: number
+  beforeHeight?: number
+  frameRate?: number
+  speed?: Speed
+  crop?: { x: number; y: number; w: number; h: number }
   bytes: number
   duration: number
   rate: number
@@ -89,6 +110,7 @@ export type Result = {
   codec: Codec
   device: Device
   fallback: boolean
+  copied?: boolean
   name: string
   ext: string
   thumb?: string
@@ -98,6 +120,23 @@ export type Result = {
   captionKey?: string
   part?: { index: number; total: number }
 }
+export type BatchResult = {
+  id?: string
+  url?: string
+  name: string
+  sourceName: string
+  ext: string
+  bytes?: number
+  duration?: number
+  width?: number
+  height?: number
+  codec?: Codec
+  device?: Device
+  copied?: boolean
+  thumb?: string
+  error?: string
+}
+export type Playback = { id: string; progress: number; url?: string; error?: string }
 export type Work = <T>(label: string, fn: () => Promise<T>) => Promise<T | undefined>
 export const full = { x: 0, y: 0, w: 1, h: 1 }
 export const defaultPrefs: Prefs = {
@@ -106,6 +145,9 @@ export const defaultPrefs: Prefs = {
   codec: 'h264',
   encoder: 'auto',
   notify: true,
+  useMiB: false,
+  whisperGpu: false,
+  keepOriginal: true,
 }
 export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
   start: 0,
@@ -113,6 +155,8 @@ export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
   crop: full,
   cuts: [],
   target,
+  mode: 'size',
+  crf: 23,
   rate: 0,
   height: 0,
   fps: 0,
@@ -121,7 +165,10 @@ export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
   tracks: [0],
   trackVolumes: {},
   denoise: false,
+  denoiseTracks: [],
   normalize: false,
+  fadeIn: 0,
+  fadeOut: 0,
   speed: 1,
   captions: false,
   captionSettings: {
@@ -132,7 +179,18 @@ export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
   },
   ...prefs,
 })
-export const mb = (n: number) => (n < 1e6 ? Math.round(n / 1000) + ' KB' : +(n / 1e6).toFixed(2) + ' MB')
+export const formatError = (e: unknown, fallback = 'Please try again.'): string => {
+  const raw = e instanceof Error ? e.message : String(e ?? '')
+  const cleaned = raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/i, '').trim()
+  return cleaned || fallback
+}
+export const mb = (n: number, useMiB = false) => {
+  const unit = useMiB ? 1048576 : 1e6
+  const small = useMiB ? 1024 : 1000
+  const label = useMiB ? 'MiB' : 'MB'
+  const smallLabel = useMiB ? 'KiB' : 'KB'
+  return n < unit ? Math.round(n / small) + ' ' + smallLabel : +(n / unit).toFixed(2) + ' ' + label
+}
 export const time = (n: number, precise = false) => {
   const ticks = Math.round(n * (precise ? 10 : 1))
   const s = precise ? Math.floor(ticks / 10) : ticks
@@ -156,6 +214,14 @@ export const trackName = (t: Track, i: number) =>
   ]
     .filter(Boolean)
     .join(' · ')
+export type ConfigData = {
+  dark?: boolean
+  lastTarget?: number
+  lastSaveDir?: string
+  captionModel?: CaptionModelId
+  inboxDirs?: string[]
+  dismissedClip?: number
+}
 declare global {
   interface Window {
     gull: {
@@ -167,16 +233,20 @@ declare global {
       load: (path?: string) => Promise<Source>
       progress: (fn: (label: string, value: number, detail?: string) => void) => () => void
       onInbox: (fn: (clips: InboxClip[]) => void) => () => void
+      onPlayback: (
+        fn: (id: string, state: 'progress' | 'ready' | 'error', value: number | string) => void
+      ) => () => void
       onOpenFile: (fn: (file: string) => void) => () => void
       reset: () => Promise<void>
       cancel: () => Promise<void>
       proxy: () => Promise<string>
       playable: (url: string) => Promise<string>
-      scan: (track: number) => Promise<Suggestion[]>
-      highlights: (track: number) => Promise<Highlight[]>
-      waveform: (track: number, bins?: number) => Promise<number[]>
+      scan: (trackOrTracks: number | number[]) => Promise<Suggestion[]>
+      highlights: (trackOrTracks: number | number[]) => Promise<Highlight[]>
+      waveform: (trackOrTracks: number | number[], bins?: number) => Promise<number[]>
       encode: (edit: Edit, at: number | null) => Promise<Result>
       encodeSplit: (edit: Edit, parts: number) => Promise<Result[]>
+      batchEncode: (files: string[], options: Partial<Edit>) => Promise<BatchResult[]>
       save: (id?: string) => Promise<string | undefined>
       saveAll: () => Promise<string | undefined>
       copy: (id?: string) => Promise<boolean>
@@ -184,6 +254,8 @@ declare global {
       drag: (id?: string) => void
       discard: (url: string) => void
       inbox: () => Promise<InboxClip[]>
+      pickInboxDir: () => Promise<string[]>
+      removeInboxDir: (dir: string) => Promise<string[]>
       contextMenu: () => Promise<{ supported: boolean; enabled: boolean }>
       setContextMenu: (enabled: boolean) => Promise<{ supported: boolean; enabled: boolean }>
       captionStatus: () => Promise<ModelStatus>
@@ -195,18 +267,8 @@ declare global {
         force?: boolean
       ) => Promise<{ cues: CaptionCue[]; cached: boolean; key: string; model: CaptionModelId }>
       saveSrt: (cues: CaptionCue[]) => Promise<string | undefined>
-      getConfig: () => Promise<{
-        dark?: boolean
-        lastTarget?: number
-        lastSaveDir?: string
-        captionModel?: CaptionModelId
-      }>
-      setConfig: (patch: {
-        dark?: boolean
-        lastTarget?: number
-        lastSaveDir?: string
-        captionModel?: CaptionModelId
-      }) => Promise<void>
+      getConfig: () => Promise<ConfigData>
+      setConfig: (patch: ConfigData) => Promise<void>
     }
   }
 }

@@ -10,13 +10,13 @@ Gullp! is a free Windows app that compresses videos to fit Discord's upload limi
 
 ## What it does
 
-- Fits clips to 10 MB, 50 MB, 500 MB, or a custom size. If an export lands slightly over the limit, it re-encodes a bit smaller automatically.
-- Trim the start and end, cut up to 15 middle sections, crop, change playback speed, add auto captions, or split a long recording into multiple parts.
+- Fits clips to 10 MB, 50 MB, 500 MB, or a custom size. If an export lands slightly over the limit, it re-encodes a bit smaller automatically. A clip that already fits, with no crop, cuts or effects, is copied untouched in a second.
+- Trim the start and end, cut up to 50 middle sections, crop, change playback speed, add auto captions, or split a long recording into multiple parts.
 - Find downtime (quiet or frozen stretches) and Find highlights (loud moments) help you jump straight to the parts worth keeping.
 - Pick which audio tracks to keep, adjust their volume, mix them down, or normalize loudness. Useful for OBS and ShadowPlay clips that record game audio and your mic on separate tracks.
 - Render a short preview before committing to a full export. You can compare before and after with a divider slider, zoom in up to 8x, hold `B` to flash the original, and check the 0-100 quality score.
 - Drag the finished clip into Discord, copy it to your clipboard (`Ctrl+V` into chat), or save it to a folder.
-- Point Gullp! at your recordings folder and new clips show up in an inbox bar when you open the app.
+- Point Gullp! at your recordings folder and new clips show up in an inbox bar when you open the app. Compress them one at a time, or all at once.
 - Switch between a day and night harbour theme with animated seagulls.
 
 ## Screenshots
@@ -74,7 +74,7 @@ npm.cmd run ffmpeg -- --target darwin-arm64   # or darwin-x64 (untested)
 Re-render the 3D seagull animations with Blender 5:
 
 ```powershell
-blender -b --factory-startup -P scripts/crew.py -- wave sleep snip scan press shine fly
+blender -b --factory-startup -P scripts/crew.py -- wave sleep snip scan press shine fly listen cheer deliver
 node scripts/atlas.mjs
 ```
 
@@ -103,7 +103,7 @@ On startup, Gullp! tests which encoders your machine supports and picks dedicate
 | Windows fallback | Media Foundation (opt-in) | H.264, HEVC |
 | CPU | x264, x265, SVT-AV1, libvpx | All |
 
-Gullp! accepts MP4, MOV, MKV, WebM, AVI, WMV, and MPEG files. It keeps the main video track and whichever audio tracks you tick. Auto mode caps output at 30 fps and scales resolution down when needed. If the preview player can't decode a format directly, Gullp! creates a temporary viewing copy while you edit and deletes it when you close the clip or quit. Previews and final exports always use your original file.
+Gullp! accepts MP4, MOV, MKV, WebM, AVI, WMV, and MPEG files. It keeps the main video track and whichever audio tracks you tick. Auto mode uses 60 fps when the budget allows it at the same resolution, otherwise 30 fps, and scales resolution down when needed. If the preview player can't decode a format directly, Gullp! makes a temporary viewing copy in the background (you can trim and export while it's made) and deletes it when you close the clip or quit. Previews and final exports always use your original file.
 
 ## License and credits
 

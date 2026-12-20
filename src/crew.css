@@ -20,14 +20,17 @@
   flex: none;
   filter: drop-shadow(0 1px 1px #16345218);
 }
-.worker.press {
+.worker.press,
+.worker.cheer {
   --grid: 8;
   aspect-ratio: 1;
 }
-.worker.wave {
+.worker.wave,
+.worker.listen {
   aspect-ratio: 279/240;
 }
-.worker.fly {
+.worker.fly,
+.worker.deliver {
   aspect-ratio: 305/240;
 }
 .worker.flip {
@@ -39,7 +42,6 @@
   }
 }
 .homeCrew,
-.successCrew,
 .workshop {
   position: relative;
   pointer-events: none;
@@ -50,10 +52,7 @@
   aspect-ratio: 2.66;
   margin-bottom: 2.9cqh;
 }
-.homeCrew > span:not(.sparks),
-.operator,
-.polisher,
-.helper {
+.homeCrew > span {
   position: absolute;
   display: flex;
   justify-content: center;
@@ -74,10 +73,10 @@
 .homeCrew .crewMiddle {
   height: 100%;
   left: 50%;
-  width: 0;
+  aspect-ratio: 1;
+  translate: -50%;
 }
-.homeCrew:before,
-.successCrew:before {
+.homeCrew:before {
   content: '';
   position: absolute;
   bottom: -2%;
@@ -102,6 +101,46 @@
 .drop.drag .crewRight {
   animation-delay: -0.65s;
 }
+.drop.drag .crewMiddle {
+  animation: floatCrew 1.4s ease-in-out infinite alternate -1s;
+}
+/* The feet meet the board 56% of the way through the jump. */
+.impact {
+  position: absolute;
+  inset: 0;
+}
+.impact i {
+  position: absolute;
+  bottom: 4%;
+  left: 70%;
+  width: 19%;
+  height: 15%;
+  background: #fff6bb;
+  clip-path: polygon(0 80%, 36% 0, 48% 6%, 16% 82%, 94% 37%, 100% 53%, 20% 94%, 78% 91%, 76% 100%, 0 100%);
+  opacity: 0;
+  animation: thump ease-out infinite;
+  animation-duration: inherit;
+}
+.impact i + i {
+  left: 11%;
+  scale: -1 1;
+}
+@keyframes thump {
+  0%,
+  56% {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+  62% {
+    opacity: 1;
+    transform: translateX(12%);
+  }
+  78%,
+  100% {
+    opacity: 0;
+    transform: translateX(56%) scale(0.75);
+  }
+}
 @keyframes floatCrew {
   to {
     transform: translateY(-20px);
@@ -123,6 +162,11 @@
   animation: crossHarbour 21s linear infinite;
   pointer-events: none;
 }
+.returnTrip {
+  animation-direction: reverse;
+  animation-delay: -1.2s;
+  height: 9cqh;
+}
 @keyframes crossHarbour {
   0%,
   6% {
@@ -134,11 +178,14 @@
   23% {
     transform: translate(31cqw, 4cqh) rotate(-2deg) scale(0.8);
   }
-  36% {
-    transform: translate(64cqw, 2cqh) rotate(3deg) scale(0.7);
+  32% {
+    transform: translate(51cqw, 3cqh) rotate(3deg) scale(0.7);
+  }
+  38% {
+    transform: translate(67cqw, max(10cqh, 57px)) rotate(12deg) scale(0.72);
   }
   45% {
-    transform: translate(86cqw, 11cqh) rotate(9deg);
+    transform: translate(86cqw, max(14cqh, 72px)) rotate(4deg);
   }
   54%,
   100% {
@@ -195,210 +242,6 @@
     opacity: 1;
   }
 }
-.workshop {
-  width: 100%;
-  height: 187px;
-  overflow: hidden;
-  background: linear-gradient(#a3d2e5, #e8f0eb 72%, #a1d1ce 72%, #d7ebe8);
-  border-radius: 12px;
-}
-.workshop:not(.compact):before,
-.workshop:not(.compact):after {
-  position: absolute;
-  content: '';
-  border-radius: 30px;
-  top: 32%;
-  left: -8%;
-  width: 87px;
-  height: 23px;
-  background: #fff;
-  box-shadow:
-    28px -5px white,
-    5px -14px white;
-  animation: drift 8s ease-in-out infinite;
-}
-.workshop:not(.compact):after {
-  left: 89%;
-  top: 20%;
-  animation-delay: -4s;
-}
-.workshop .worker {
-  position: relative;
-  z-index: 1;
-}
-.operator,
-.helper,
-.polisher {
-  bottom: 19%;
-  width: 0;
-  align-items: flex-end;
-  z-index: 2;
-}
-.helper {
-  left: 19%;
-  height: 49%;
-}
-.polisher {
-  left: 83%;
-  height: 48%;
-}
-.operator {
-  left: 48%;
-  height: 58%;
-  animation: arrive 0.34s ease-out;
-}
-.doing-press .operator {
-  left: 50%;
-  height: 76%;
-}
-@keyframes arrive {
-  from {
-    transform: translateY(-12px);
-  }
-  to {
-    transform: none;
-  }
-}
-.belt {
-  position: absolute;
-  bottom: 10%;
-  height: 13%;
-  width: 91%;
-  left: 4.5%;
-  background: #385574;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 3px;
-  border-radius: 20px;
-  border: 3px solid #1b364e;
-  box-shadow: 0 4px 0 #72afc075;
-}
-.belt i {
-  display: block;
-  border-radius: 50%;
-  height: 82%;
-  aspect-ratio: 1;
-  background: conic-gradient(#cee4ee, #8aa6bc, #cee4ee, #8aa6bc, #cee4ee);
-  border: 1px solid #809fbc;
-  animation: rotateWheel 1.38s linear infinite;
-}
-.belt i:after {
-  content: '';
-  display: block;
-  position: relative;
-  top: 28%;
-  left: 28%;
-  width: 44%;
-  height: 44%;
-  border-radius: 100%;
-  background: #294362;
-}
-@keyframes rotateWheel {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.cargo {
-  position: absolute;
-  inset: 0 4% 23%;
-  overflow: hidden;
-}
-.cargo span {
-  display: grid;
-  place-items: center;
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  width: 41px;
-  height: 31px;
-  background: linear-gradient(150deg, #0f8bce, #225ea4);
-  color: #ffcc48;
-  border-radius: 5px;
-  border: 2px solid #17426a;
-  box-shadow: inset 0 2px 0 #70dcff;
-  animation: shrinkFilm 5s linear infinite;
-  transform-origin: bottom;
-}
-.cargo span:before,
-.cargo span:after {
-  content: '';
-  position: absolute;
-  left: 3px;
-  right: 3px;
-  border-top: 2px dashed white;
-  top: 2px;
-}
-.cargo span:after {
-  top: auto;
-  bottom: 2px;
-}
-.cargo span:nth-child(2) {
-  animation-delay: -1.67s;
-}
-.cargo span:nth-child(3) {
-  animation-delay: -3.33s;
-}
-.cargo span svg {
-  width: 14px;
-  height: 14px;
-}
-@keyframes shrinkFilm {
-  0% {
-    left: -16%;
-    transform: scale(1);
-  }
-  45% {
-    left: 40%;
-    transform: scale(1);
-  }
-  51% {
-    left: 47%;
-    transform: scale(1.1, 0.42);
-  }
-  56% {
-    left: 53%;
-    transform: scale(0.53, 0.77);
-  }
-  61% {
-    left: 59%;
-    transform: scale(0.57);
-  }
-  100% {
-    left: 105%;
-    transform: scale(0.57);
-  }
-}
-.scanBeam {
-  position: absolute;
-  bottom: 22%;
-  height: 53%;
-  width: 3px;
-  border-radius: 5px;
-  background: #26e5cb;
-  box-shadow: 0 0 7px #16bcb1;
-  animation: readFilm 2s ease-in-out infinite;
-}
-@keyframes readFilm {
-  0%,
-  100% {
-    left: 54%;
-  }
-  50% {
-    left: 66%;
-  }
-}
-.workshop .sparks {
-  inset: 5% 7% 25%;
-}
-.workshop .sparks i {
-  width: 14px;
-}
-.workshop .sparks i:nth-child(3) {
-  top: 81%;
-  right: 27%;
-  background: white;
-}
 .progressRow {
   display: flex;
   width: 100%;
@@ -411,53 +254,6 @@
 }
 .progress progress::-webkit-progress-value {
   transition: width 0.08s;
-}
-.compact {
-  height: clamp(65px, 11vh, 112px);
-  background: none;
-  margin: auto 0;
-  flex-shrink: 0;
-}
-.compact .belt {
-  width: 75%;
-  left: 12.5%;
-  border-width: 2px;
-  height: 12%;
-  bottom: 7%;
-  box-shadow: 0 2px 0 #4085a825;
-}
-.compact .cargo {
-  inset: 0 13% 19%;
-}
-.compact .cargo span {
-  width: 27px;
-  height: 21px;
-  border-width: 1px;
-}
-.compact .cargo span svg {
-  width: 9px;
-}
-.compact .operator {
-  height: 77%;
-  bottom: 15%;
-}
-.compact.doing-press .operator {
-  height: 86%;
-}
-.compact .sparks {
-  inset: 0 24% 40%;
-}
-.compact .sparks i {
-  width: 11px;
-}
-.successCrew {
-  height: 140px;
-}
-.successCrew .worker {
-  height: 100%;
-}
-.successCrew .sparks {
-  inset: 10% -30%;
 }
 .burst {
   position: absolute;
@@ -498,15 +294,9 @@
     transform: translateY(15px) rotate(var(--angle)) translateY(var(--length)) rotate(299deg);
   }
 }
-@media (max-height: 760px) {
-  .compact {
-    height: 61px;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
   .burst,
   .cargo,
-  .scanBeam,
   .flyby {
     display: none;
   }

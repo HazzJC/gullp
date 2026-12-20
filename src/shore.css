@@ -305,6 +305,7 @@
   transition: transform 1.85s ease-in-out;
 }
 .settingSun circle,
+.sunHalo,
 .ridge,
 .waterline,
 .glimmer,
@@ -347,6 +348,9 @@
   }
   .settingSun circle {
     fill: #ff9562;
+  }
+  .sunHalo {
+    opacity: 0;
   }
   .horizonGlow {
     opacity: 0.96;
@@ -484,7 +488,203 @@
     opacity: 1;
   }
 }
+.cirrus {
+  opacity: 0.36;
+  transition: opacity 1.2s;
+  animation: drift 32s ease-in-out infinite alternate;
+}
+.village {
+  opacity: 0.87;
+  transition: filter 1.2s;
+}
+.cottageLights {
+  transition: fill 1.2s;
+}
+.meteor {
+  opacity: 0;
+}
+[data-theme='dark'] .shore {
+  .cirrus {
+    opacity: 0;
+  }
+  .village {
+    filter: brightness(0.66) hue-rotate(-10deg);
+  }
+  .cottageLights {
+    fill: #fff586;
+  }
+  .aurora {
+    animation: polarLight 11s ease-in-out infinite alternate;
+  }
+  .meteor {
+    animation: shootingStar 14s linear infinite 2.8s;
+  }
+  .skipper {
+    color: #55efe6;
+  }
+  .seaGlints {
+    fill: #a5ecff;
+  }
+}
+@keyframes polarLight {
+  from {
+    opacity: 0.6;
+    transform: skewX(-8deg) scaleY(0.88);
+  }
+  to {
+    opacity: 1;
+    transform: skewX(10deg) scaleY(1.17);
+  }
+}
+@keyframes shootingStar {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.05);
+  }
+  2% {
+    opacity: 1;
+    transform: translateX(-112px) scaleX(1);
+  }
+  6%,
+  100% {
+    opacity: 0;
+    transform: translateX(-338px) scaleX(0.25);
+  }
+}
+.seaGlints path {
+  opacity: 0.5;
+  animation: seaFlash 5.7s ease-in-out infinite;
+}
+@keyframes seaFlash {
+  0%,
+  27%,
+  100% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  12% {
+    transform: scale(1);
+    opacity: 0.93;
+  }
+}
+.pincer {
+  animation: crabWave 8.3s ease-in-out infinite;
+}
+@keyframes crabWave {
+  0%,
+  59%,
+  81%,
+  100% {
+    transform: rotate(32deg);
+  }
+  65%,
+  75% {
+    transform: rotate(-10deg);
+  }
+  70% {
+    transform: rotate(12deg);
+  }
+}
+.crabEyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: blink 5.3s ease-in-out infinite;
+}
+@keyframes blink {
+  0%,
+  50%,
+  54%,
+  100% {
+    transform: scaleY(1);
+  }
+  52% {
+    transform: scaleY(0.12);
+  }
+}
+.skipper {
+  animation-delay: var(--start);
+  color: #ff9549;
+  transition: color 1.2s;
+}
+.skipper g {
+  animation-delay: inherit;
+}
+.fish,
+.fishRing,
+.fishDrops {
+  animation: jumpFish 12s linear infinite backwards;
+  animation-delay: inherit;
+}
+/* At 9% the second splash starts, just as the nose breaks the surface. */
+.skipper > g:last-child {
+  animation-delay: calc(var(--start) + 1.08s);
+}
+@keyframes jumpFish {
+  0% {
+    transform: translate(-14px, 28px) rotate(-63deg);
+  }
+  1% {
+    transform: translate(0, 0) rotate(-58deg);
+  }
+  3% {
+    transform: translate(33px, -33px) rotate(-34deg);
+  }
+  5% {
+    transform: translate(66px, -44px);
+  }
+  7% {
+    transform: translate(99px, -33px) rotate(34deg);
+  }
+  9% {
+    transform: translate(132px, 0) rotate(58deg);
+  }
+  10%,
+  100% {
+    transform: translate(148px, 28px) rotate(65deg);
+  }
+}
+.fishRing,
+.fishDrops {
+  animation-name: fishRipple;
+  opacity: 0;
+}
+.fishDrops {
+  animation-name: fishSplash;
+}
+@keyframes fishRipple {
+  0% {
+    transform: scale(0.1);
+    opacity: 0;
+  }
+  2% {
+    transform: scale(0.52);
+    opacity: 0.9;
+  }
+  9%,
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+@keyframes fishSplash {
+  0% {
+    transform: scale(0.1);
+    opacity: 0;
+  }
+  1.5% {
+    transform: scale(1);
+    opacity: 0.94;
+  }
+  4%,
+  100% {
+    transform: scale(1.6, 0.15);
+    opacity: 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .skipper {
+    display: none;
+  }
   [data-theme='dark'] .lightSweep {
     opacity: 0.91;
   }

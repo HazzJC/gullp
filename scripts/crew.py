@@ -1,5 +1,5 @@
 """Harbour gulls for Gullp!. Blender 5, local camera facing +Y, bird facing +X.
-Run with -- wave sleep snip scan press shine fly, then node scripts/atlas.mjs.
+Run with -- wave sleep snip scan press shine fly listen cheer deliver, then node scripts/atlas.mjs.
 Add 'test' to the arguments for a single pose of each bird.
 """
 import bpy
@@ -247,9 +247,28 @@ def build(job):
     profile('Lower bill', jaw, [(0,0,-.014,.116,.067),(.204,0,-.019,.1,.044),
             (.386,0,-.053,.062,.025)], amber)
     feet = [foot(rig, i) for i in (-1, 1)]
-    wings = [flying_wing(torso, i) if job=='fly' else folded_wing(torso,i) for i in (-1,1)]
+    airborne = job in ('fly', 'deliver')
+    wings = [flying_wing(torso, i) if airborne else folded_wing(torso,i) for i in (-1,1)]
 
     grip = joint('Grip', beak, (.35, 0, -.14))
+    if job == 'listen':
+        band = ring('Headband', head, (-.038, 0, .729), .454, .065, navy)
+        band.rotation_euler.z = pi/2
+        for side in (-1, 1):
+            for y, radius, mat in [(.368, .248, navy), (.45, .213, red), (.51, .112, gold)]:
+                pad = stack('Earpiece', head, [(-.048,0,0,radius,radius),(.045,0,0,radius,radius)], mat, 12)
+                pad.rotation_euler.x = pi/2
+                pad.location = (-.056, side*y, .67)
+    if job == 'cheer':
+        hat = joint('Party hat', head, (.025, 0, 1.018))
+        for bottom, top, mat in [(0,.19,red),(.19,.32,foam),(.32,.53,red),(.53,.65,foam),(.65,.83,red)]:
+            stack('Stripe', hat, [(h,0,0,.359-.412*h,.359-.412*h) for h in (bottom,top)], mat)
+        stack('Pom', hat, [(.73,0,0,.064,.064),(.846,0,0,.143,.143),(.971,0,0,.062,.062)], gold)
+    if job == 'deliver':
+        letter = joint('Mail', grip)
+        block('Envelope', letter, (0,0,-.354), (.514,.054,.346), gold, .036)
+        panel('Flap', letter, [(-.493,-.044),(0,-.421),(.493,-.044)], .014, foam).location.y = -.055
+        block('Seal', letter, (0,-.083,-.358), (.092,.02,.092), red, .013).rotation_euler.y = pi/4
     blades = []
     if job == 'snip':
         for i in (-1, 1):
@@ -305,7 +324,33 @@ def build(job):
             for pupil in eyes:
                 pupil.scale.z = .22
                 pupil.scale.x = 1.65
-        if job == 'fly':
+        if job == 'listen':
+            beat = .5-.5*cos(2*a)
+            torso.location.z = 1.07-.095*beat
+            torso.rotation_euler.y = rad(4*beat)
+            head.rotation_euler = (rad(8*sin(a)), rad(3+12*sin(2*a-.9)), rad(13*sin(a)))
+            for side, leg, wing in zip((-1,1), feet, wings):
+                tap = max(0, side*sin(a))**4
+                leg.location.z = .055+.115*tap
+                leg.rotation_euler.y = rad(-13*tap)
+                wing.rotation_euler.z = rad(-side*(6+12*beat))
+        if job == 'cheer':
+            # A quick skip, a bigger leap, then settle and chirp before repeating.
+            skip = max(0, 1-((t-.225)/.105)**2)
+            leap = max(0, 1-((t-.52)/.15)**2)
+            lift = .32*skip+.65*leap
+            dip = sum(max(0, 1-((t-center)/.075)**2) for center in (.08,.35,.71))
+            rig.location.z = lift
+            torso.location.z = 1.07-.195*dip
+            torso.rotation_euler.y = rad(8*dip-7*lift)
+            head.rotation_euler = (rad(8*sin(a)), rad(7*dip-10*lift), rad(-17*cos(a)))
+            hat.rotation_euler.y = rad(-12+7*sin(3*a))
+            jaw.rotation_euler.y = rad(27*(leap+max(0, 1-((t-.86)/.067)**2)))
+            for side, wing, leg in zip((-1,1), wings, feet):
+                wing.rotation_euler.z = rad(-side*(7+62*lift))
+                wing.rotation_euler.y = rad(46*lift)
+                leg.rotation_euler.y = rad((17+side*26)*lift)
+        if airborne:
             rig.rotation_euler.z = rad(-32)
             rig.location.z = .26+.094*cos(a)
             torso.rotation_euler.y = rad(5+2*sin(a))
@@ -316,6 +361,9 @@ def build(job):
                 wrist.rotation_euler.x = rad(-i*(11+23*cos(a)))
                 leg.location = (-1.021,.143*i,1.0)
                 leg.rotation_euler.y = rad(106)
+            if job == 'deliver':
+                jaw.rotation_euler.y = rad(12)
+                letter.rotation_euler = (0,rad(-17+6*sin(a))-head.rotation_euler.y-torso.rotation_euler.y,rad(24))
         if job == 'press':
             # The board carries the ankles. Only separate them during free flight.
             crouch = ease(.04, .18, t) - ease(.18, .25, t)
@@ -366,11 +414,12 @@ if preview:
 for job in jobs:
     origin, pose = build(job)
     wide = job in ('snip','scan','shine')
-    height = 4.18 if job=='press' else 4.08 if job=='fly' else 3.05
-    width = height*(351/240 if wide else 305/240 if job=='fly' else 279/240 if job in ('wave','sleep') else 1)
+    airborne = job in ('fly', 'deliver')
+    height = {'press':4.18, 'fly':4.08, 'deliver':4.08, 'cheer':4.68, 'listen':3.28}.get(job, 3.05)
+    width = height*(351/240 if wide else 305/240 if airborne else 279/240 if job in ('wave','sleep','listen') else 1)
     camera.data.ortho_scale = width
-    camera.location.x = .43 if wide else .10 if job=='fly' else 0
-    camera.location.z = 2.1+height*(.44 if job!='fly' else .385)
+    camera.location.x = .43 if wide else .10 if airborne else 0
+    camera.location.z = 2.1+height*(.385 if airborne else .44)
     scene.render.resolution_x = round(width*110)
     scene.render.resolution_y = round(height*110)
     if preview:
@@ -379,7 +428,7 @@ for job in jobs:
         bpy.ops.render.render(write_still=True)
     else:
         pivots = [obj for obj in origin.children_recursive if obj.type=='EMPTY' or obj.name.startswith('Square eye')]
-        frames = 64 if job == 'press' else 36
+        frames = 64 if job in ('press', 'cheer') else 36
         for frame in range(frames):
             pose(frame/frames)
             for obj in pivots:

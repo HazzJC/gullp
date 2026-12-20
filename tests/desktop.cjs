@@ -60,6 +60,22 @@ test(
       const [approach, impact, retreat] = shore.phases
       assert.ok(approach[0] > 0.8 && approach[1] === 0)
       assert.ok(impact[1] > 0.9 && retreat[1] === 0 && retreat[2] > 0.5)
+      const fish = await page.locator('.skipper').first().evaluate((el) => {
+        const [jump] = el.querySelector('.fish').getAnimations()
+        const [splash] = el.querySelector('g:last-child .fishDrops').getAnimations()
+        const { duration, delay } = jump.effect.getComputedTiming()
+        jump.pause()
+        jump.currentTime = delay + duration * 0.05
+        return {
+          peak: new DOMMatrix(getComputedStyle(jump.effect.target).transform).m42,
+          landing: (splash.effect.getComputedTiming().delay - delay) / duration,
+        }
+      })
+      assert.ok(fish.peak < -40 && Math.abs(fish.landing - 0.09) < 0.001)
+      await page.locator('.drop').dispatchEvent('dragover')
+      await page.locator('.homeCrew .deliver').waitFor()
+      await page.locator('.drop').dispatchEvent('dragleave')
+      await press.waitFor()
       const preset = page.getByRole('button', { name: /50 MB/ })
       await preset.click()
       assert.equal(await preset.getAttribute('aria-pressed'), 'true')
@@ -77,6 +93,7 @@ test(
       assert.equal(await theme.getAttribute('aria-pressed'), 'true')
       await page.reload()
       await page.locator('[data-theme=dark] .lookout .sleep').waitFor()
+      assert.equal(await page.locator('.meteor').evaluate((el) => getComputedStyle(el).animationName), 'shootingStar')
       assert.equal(
         await page.locator('.lightSweep').evaluate((el) => getComputedStyle(el).animationName),
         'nightSweep'
@@ -122,7 +139,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     assert.equal(await page.title(), 'Gullp!')
     assert.equal(await page.locator('.brand').textContent(), 'Gullp!')
     await page.evaluate(async () => {
-      for (const name of ['snip', 'wave', 'sleep', 'shine', 'fly', 'press', 'scan']) {
+      for (const name of ['snip', 'wave', 'sleep', 'shine', 'fly', 'press', 'scan', 'cheer', 'listen', 'deliver']) {
         const image = new Image()
         image.src = './crew/' + name + '.webp'
         await image.decode()
@@ -157,6 +174,9 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     await page.getByPlaceholder('Custom').fill('0.4')
     await click('Try a sample')
     await page.waitForFunction(() => document.querySelector('.stage video')?.readyState >= 2)
+    await page.getByTitle('Mute and remove audio').click()
+    await page.locator('.compact .listen').waitFor()
+    await page.getByTitle('Restore audio').click()
     await click('Dark mode')
     await click('Advanced controls')
     await page.getByLabel('Speed', { exact: true }).selectOption('2')
@@ -166,8 +186,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
       const [after, before] = document.querySelectorAll('dialog video')
       return (
         after?.currentTime > 0.25 &&
-        before?.playbackRate === 2 &&
-        Math.abs(before.currentTime - after.currentTime * 2) < 0.15
+        Math.abs(before.currentTime - after.currentTime) < 0.15
       )
     })
     await page.keyboard.press('Escape')
@@ -176,6 +195,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     await click('Advanced controls')
     await click('Crop')
     await page.locator('.cropper .snip').waitFor()
+    await page.locator('.compact .trimmings i').first().waitFor({ state: 'attached' })
     await click('1:1')
     await click('Done')
     await click('Preview 5s')
@@ -250,7 +270,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
       })
     }, dir)
     await click('Compress video')
-    await page.locator('.successCrew .wave').waitFor()
+    await page.locator('.successCrew .cheer').waitFor()
     assert.match(await page.locator('.fileCard').innerText(), /Flower-gullp\.mp4/)
     await page.locator('.fileCard img').waitFor()
     await page.getByRole('button', { name: 'Copy to clipboard' }).waitFor()
@@ -324,4 +344,57 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     (await readdir(dir)).some((name) => name.startsWith('gullp-')),
     false
   )
+})
+
+test('background playback copy and keeping an original that already fits', async (t) => {
+  const { execFileSync } = require('node:child_process')
+  const vendor = path.resolve('vendor/ffmpeg', process.platform + '-' + process.arch)
+  const exe = process.platform === 'win32' ? '.exe' : ''
+  const ffmpeg = require('node:fs').existsSync(path.join(vendor, 'ffmpeg' + exe))
+    ? path.join(vendor, 'ffmpeg' + exe)
+    : 'ffmpeg'
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'gullp-copy-'))
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }))
+  // MKV needs a playback copy; the editor must open before that copy is ready.
+  const mkv = path.join(dir, 'recording.mkv')
+  execFileSync(ffmpeg, [
+    ...['-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=6'],
+    ...['-f', 'lavfi', '-i', 'sine=d=6', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', mkv],
+  ])
+  const app = await _electron.launch({
+    env,
+    executablePath,
+    args: [...(packaged ? [] : ['.']), '--user-data-dir=' + path.join(dir, 'profile')],
+  })
+  try {
+    await app.evaluate(({ app }, dir) => app.setPath('temp', dir), dir)
+    const page = await app.firstWindow()
+    page.setDefaultTimeout(15000)
+    const errors = []
+    page.on('pageerror', (e) => errors.push(e.message))
+    await page.locator('.homeCrew .press').waitFor()
+    await page.getByRole('button', { name: /500 MB/ }).click()
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ filePaths: [file] })
+    }, mkv)
+    await page.keyboard.press('Control+o')
+    await page.waitForFunction(() => document.querySelector('.stage video')?.readyState >= 2)
+    assert.equal(await page.locator('.frame .preparing').count(), 0)
+    await page.locator('.recipe .badge', { hasText: 'Original' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: /^Preview/ }).isDisabled(), true)
+    await page.getByRole('button', { name: 'Compress video', exact: true }).click()
+    await page.getByText('Ready to share!').waitFor()
+    await page.getByText(/Original kept, no re-encoding/).waitFor()
+    assert.match(await page.locator('.fileCard').innerText(), /recording-gullp\.mp4/)
+    // Any edit that changes the picture switches back to compressing.
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: 'Crop', exact: true }).click()
+    await page.getByRole('button', { name: '1:1', exact: true }).click()
+    await page.getByRole('button', { name: 'Done', exact: true }).click()
+    await page.locator('.recipe .badge', { hasText: 'Auto' }).waitFor()
+    assert.equal(await page.getByRole('button', { name: /^Preview/ }).isDisabled(), false)
+    assert.deepEqual(errors, [])
+  } finally {
+    await app.close()
+  }
 })

@@ -9,6 +9,7 @@ const api = {
   filePath: (file) => webUtils.getPathForFile(file),
   progress: (cb) => listen('progress', cb),
   onInbox: (cb) => listen('inbox-update', cb),
+  onPlayback: (cb) => listen('playback', cb),
   onOpenFile: (cb) => {
     const unsubscribe = listen('open-file', cb)
     ipcRenderer.send('open-ready')
@@ -28,6 +29,7 @@ for (const channel of [
   'waveform',
   'encode',
   'encodeSplit',
+  'batchEncode',
   'cancel',
   'save',
   'saveAll',
@@ -36,6 +38,8 @@ for (const channel of [
   'reveal',
   'discard',
   'inbox',
+  'pickInboxDir',
+  'removeInboxDir',
   'contextMenu',
   'setContextMenu',
   'captionStatus',

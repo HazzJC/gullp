@@ -3,17 +3,17 @@ import sharp from 'sharp'
 import { mkdir } from 'node:fs/promises'
 
 await mkdir('public/crew', { recursive: true })
-const jobs = ['wave', 'sleep', 'scan', 'press', 'shine', 'fly', 'snip']
+const jobs = ['wave', 'sleep', 'scan', 'press', 'shine', 'fly', 'snip', 'cheer', 'listen', 'deliver']
 const selected = process.argv.slice(2)
 for (const job of selected.length ? selected : jobs) {
   if (!jobs.includes(job)) throw new Error('Unknown animation ' + job)
-  const grid = job === 'press' ? 8 : 6
+  const grid = job === 'press' || job === 'cheer' ? 8 : 6
   const layers = []
   let width, height
   for (let index = 0; index < grid * grid; index++) {
     const image = sharp('.qa/' + job + '/' + String(index).padStart(2, '0') + '.png')
     const { data, info } = await image
-      .resize({ height: job === 'press' ? 336 : 240 })
+      .resize({ height: grid === 8 ? 336 : 240 })
       .png()
       .toBuffer({ resolveWithObject: true })
     width = info.width

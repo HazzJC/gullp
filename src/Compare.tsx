@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { ZoomIn, ZoomOut, Play, Pause, Volume2, VolumeX, ChevronsLeftRight, Columns2 } from 'lucide-react'
+import {
+  ZoomIn,
+  ZoomOut,
+  Play,
+  Pause,
+  Volume2,
+  VolumeX,
+  ChevronsLeftRight,
+  Columns2,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react'
 import { clamp, plan, codecs, devices } from '../desktop/plan.mjs'
 import { time, type Result, type Source } from './model'
 import { Modal } from './common'
@@ -23,23 +34,42 @@ export function Compare({
   // Some PCs can't decode HEVC or AV1. Show a near-lossless H.264 copy of the result instead.
   const [afterUrl, setAfterUrl] = useState(result.url)
   const [converting, setConverting] = useState(false)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   useEffect(
     () => () => {
       if (afterUrl !== result.url) window.gull.discard(afterUrl)
     },
-    [afterUrl]
+    [afterUrl, result.url]
   )
   async function playable() {
     if (afterUrl !== result.url || converting) return
     setConverting(true)
     try {
-      setAfterUrl(await window.gull.playable(result.url))
+      const next = await window.gull.playable(result.url)
+      if (!mounted.current) {
+        window.gull.discard(next)
+        return
+      }
+      setAfterUrl(next)
     } catch {
       // Leave the error state. The note below still explains the encode.
     } finally {
-      setConverting(false)
+      if (mounted.current) setConverting(false)
     }
   }
+  const hasBeforeRef = !!result.beforeUrl
+  const beforeSrc = result.beforeUrl || source.url
+  const effSpeed = hasBeforeRef ? 1 : (result.speed ?? p.speed)
+  const effFrameRate = Math.max(1, result.frameRate ?? p.frameRate)
+  const effCrop = result.crop ?? { x: p.x, y: p.y, w: p.w, h: p.h }
+  const effOutW = result.width || p.outputW
+  const effOutH = result.height || p.outputH
   const shown = holding ? 100 : split
   const comparing = shown > 0 && shown < 100
   const isGif = result.codec === 'gif'
@@ -50,11 +80,34 @@ export function Compare({
       : result.quality.score >= 68
         ? 'mid'
         : 'low'
+  const [at, setAt] = useState(0),
+    [play, setPlay] = useState(false),
+    [mute, setMute] = useState(true)
+  const left = useRef<HTMLVideoElement>(null),
+    right = useRef<HTMLVideoElement>(null),
+    frameRef = useRef<HTMLDivElement>(null)
+
+  function stepFrame(delta: number) {
+    const b = right.current
+    if (!b) return
+    b.pause()
+    b.currentTime = clamp(b.currentTime + delta / effFrameRate, 0, result.duration)
+  }
+
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code === 'KeyB' && !e.ctrlKey && !e.altKey) {
+      if (e.code === 'KeyB' && !e.ctrlKey && !e.altKey && !e.metaKey) {
         setHolding(true)
         setIntro(false)
+      } else if (
+        (e.key === 'ArrowLeft' || e.key === 'ArrowRight') &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !(e.target as Element)?.closest('[role="slider"], input')
+      ) {
+        e.preventDefault()
+        stepFrame(e.key === 'ArrowRight' ? 1 : -1)
       }
     }
     const up = (e: KeyboardEvent) => {
@@ -69,65 +122,147 @@ export function Compare({
       window.removeEventListener('keyup', up)
       window.removeEventListener('blur', blur)
     }
-  }, [])
-  const [at, setAt] = useState(0),
-    [play, setPlay] = useState(false),
-    [mute, setMute] = useState(true)
-  const left = useRef<HTMLVideoElement>(null),
-    right = useRef<HTMLVideoElement>(null)
+  }, [effFrameRate, result.duration])
+
   useEffect(() => {
     const a = left.current!,
       b = right.current
     if (!b || !a) return
-    a.playbackRate = p.speed
-    let id: number
-    function sync() {
-      if (!b) return
-      setAt(b.currentTime)
-      let t = b.currentTime * p.speed
+    a.playbackRate = effSpeed
+    let rafId = 0
+    let vfcId = 0
+    let playWait = 0
+    let onSeekReady: (() => void) | null = null
+    const cancelSchedule = () => {
+      cancelAnimationFrame(rafId)
+      if (vfcId && typeof (b as any).cancelVideoFrameCallback === 'function') {
+        ;(b as any).cancelVideoFrameCallback(vfcId)
+      }
+      rafId = 0
+      vfcId = 0
+    }
+    const clearPlayWait = () => {
+      if (playWait) clearTimeout(playWait)
+      playWait = 0
+      if (onSeekReady) {
+        a.removeEventListener('seeked', onSeekReady)
+        onSeekReady = null
+      }
+    }
+    const mapGoal = (bTime: number) => {
+      if (hasBeforeRef) return clamp(bTime, 0, result.duration)
+      let t = bTime * effSpeed
       for (const [start, end] of result.spans) {
-        if (t < end - start || end === result.spans.at(-1)?.[1]) {
-          const goal = Math.min(end, start + t)
-          if (a.readyState >= 1 && Math.abs(a.currentTime - goal) > (b.paused ? 0.012 : 0.07))
-            a.currentTime = goal
-          break
-        }
+        if (t < end - start || end === result.spans.at(-1)?.[1]) return Math.min(end, start + t)
         t -= end - start
       }
-      if (!b.paused) id = requestAnimationFrame(sync)
+      return result.spans[0]?.[0] ?? 0
     }
-    function start() {
-      cancelAnimationFrame(id)
+    const sync = (force = false) => {
+      if (!b) return
+      setAt(b.currentTime)
+      const goal = mapGoal(b.currentTime)
+      if (a.readyState < 1) return
+      const diff = goal - a.currentTime
+      const absDiff = Math.abs(diff)
+      if (force || b.paused) {
+        a.playbackRate = effSpeed
+        if (absDiff > (force ? 0.001 : 0.004)) a.currentTime = goal
+        return
+      }
+      if (absDiff > 0.15) {
+        a.playbackRate = effSpeed
+        a.currentTime = goal
+      } else if (absDiff > 0.015) {
+        a.playbackRate = clamp(effSpeed * (1 + clamp(diff * 2.5, -0.18, 0.18)), 0.5, 4)
+      } else if (a.playbackRate !== effSpeed) {
+        a.playbackRate = effSpeed
+      }
+    }
+    const schedule = () => {
+      cancelSchedule()
+      if (b.paused) return
+      if (typeof (b as any).requestVideoFrameCallback === 'function') {
+        vfcId = (b as any).requestVideoFrameCallback(() => {
+          sync()
+          schedule()
+        })
+      } else {
+        rafId = requestAnimationFrame(() => {
+          sync()
+          schedule()
+        })
+      }
+    }
+    let aligningStart = false
+    const start = () => {
+      if (aligningStart) return
+      cancelSchedule()
+      clearPlayWait()
       setPlay(true)
-      void a.play().catch(() => {})
-      sync()
+      a.playbackRate = effSpeed
+      const goal = mapGoal(b.currentTime)
+      if (a.readyState >= 1 && Math.abs(a.currentTime - goal) > 0.012) {
+        aligningStart = true
+        b.pause()
+        a.currentTime = goal
+        const go = () => {
+          clearPlayWait()
+          aligningStart = false
+          void a.play().catch(() => {})
+          void b.play().catch(() => {})
+          schedule()
+        }
+        onSeekReady = go
+        a.addEventListener('seeked', go, { once: true })
+        playWait = window.setTimeout(go, 150)
+      } else {
+        void a.play().catch(() => {})
+        schedule()
+      }
     }
-    function pause() {
-      cancelAnimationFrame(id)
+    const pause = () => {
+      if (aligningStart) return
+      cancelSchedule()
+      clearPlayWait()
       a.pause()
+      a.playbackRate = effSpeed
       setPlay(false)
-      sync()
+      sync(true)
     }
-    a.onloadedmetadata = sync
+    const onSeeked = () => sync(true)
+    a.onloadedmetadata = () => sync(true)
+    a.onloadeddata = () => sync(true)
     b.onplaying = start
     b.onpause = pause
-    b.onseeked = () => {
-      if (b.paused) sync()
-    }
-    sync()
+    b.onseeked = onSeeked
+    sync(true)
     return () => {
-      cancelAnimationFrame(id)
-      a.onloadedmetadata = b.onplaying = b.onpause = b.onseeked = null
+      cancelSchedule()
+      clearPlayWait()
+      a.onloadedmetadata = a.onloadeddata = b.onplaying = b.onpause = b.onseeked = null
       a.pause()
       b.pause()
     }
-  }, [result, afterUrl, p.speed])
+  }, [result, afterUrl, effSpeed, hasBeforeRef])
+
   function scale(n: number) {
     setZoom(clamp(n, 1, 8))
     setPos({ x: 0, y: 0 })
   }
+  useEffect(() => {
+    const el = frameRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      setZoom((prev) => clamp(e.deltaY < 0 ? prev * 2 : prev / 2, 1, 8))
+      setPos({ x: 0, y: 0 })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
   const style: CSSProperties = { transform: `translate(${pos.x}px,${pos.y}px) scale(${zoom})` }
-  const original = source.proxy || source.hdr ? 'Playback copy' : 'Original'
+  const original = hasBeforeRef ? 'Original (matched)' : source.proxy ? 'Playback copy' : 'Original'
   return (
     <Modal title="Compare preview" wide close={close}>
       <div className="compareTools">
@@ -148,8 +283,15 @@ export function Compare({
         </div>
         <div className="compareMid">
           {result.quality && (
-            <span className={'qualityBadge ' + qualityTone} title={`Measured with ${result.quality.metric}`}>
+            <span
+              className={'qualityBadge ' + qualityTone}
+              title={
+                `Measured with ${result.quality.metric}` +
+                (result.quality.captioned ? ' · Includes burned-in captions, which lower the raw score' : '')
+              }
+            >
               Quality <strong>{result.quality.score}/100</strong>
+              {result.quality.captioned ? ' *' : ''}
             </span>
           )}
         </div>
@@ -171,29 +313,36 @@ export function Compare({
         onPointerDownCapture={() => setIntro(false)}
       >
         <div
+          ref={frameRef}
           className="compareFrame"
           style={
             {
-              aspectRatio: p.outputW / p.outputH,
-              '--ratio': p.outputW / p.outputH,
+              aspectRatio: effOutW / effOutH,
+              '--ratio': effOutW / effOutH,
               cursor: zoom > 1 ? 'grab' : 'default',
             } as CSSProperties
           }
-          onWheel={(e) => scale(e.deltaY < 0 ? zoom * 2 : zoom / 2)}
           onPointerDown={(e) => {
             if (zoom <= 1) return
             const rect = e.currentTarget.getBoundingClientRect()
             const dx = (rect.width * (zoom - 1)) / 2,
               dy = (rect.height * (zoom - 1)) / 2
+            const startX = e.clientX
+            const startY = e.clientY
+            const origin = pos
             const move = (m: PointerEvent) =>
               setPos({
-                x: clamp(pos.x + m.clientX - e.clientX, -dx, dx),
-                y: clamp(pos.y + m.clientY - e.clientY, -dy, dy),
+                x: clamp(origin.x + m.clientX - startX, -dx, dx),
+                y: clamp(origin.y + m.clientY - startY, -dy, dy),
               })
+            const stop = () => {
+              window.removeEventListener('pointermove', move)
+              window.removeEventListener('pointerup', stop)
+              window.removeEventListener('pointercancel', stop)
+            }
             window.addEventListener('pointermove', move)
-            window.addEventListener('pointerup', () => window.removeEventListener('pointermove', move), {
-              once: true,
-            })
+            window.addEventListener('pointerup', stop)
+            window.addEventListener('pointercancel', stop)
           }}
         >
           <div className="layer" style={style}>
@@ -202,15 +351,19 @@ export function Compare({
           <div className="layer beforeLayer">
             <div className="layer" style={style}>
               <video
-                src={source.url}
+                src={beforeSrc}
                 muted
                 ref={left}
-                style={{
-                  width: (100 * source.width) / p.w + '%',
-                  height: (100 * source.height) / p.h + '%',
-                  left: (-100 * p.x) / p.w + '%',
-                  top: (-100 * p.y) / p.h + '%',
-                }}
+                style={
+                  hasBeforeRef
+                    ? { width: '100%', height: '100%', left: 0, top: 0 }
+                    : {
+                        width: (100 * source.width) / effCrop.w + '%',
+                        height: (100 * source.height) / effCrop.h + '%',
+                        left: (-100 * effCrop.x) / effCrop.w + '%',
+                        top: (-100 * effCrop.y) / effCrop.h + '%',
+                      }
+                }
               />
             </div>
           </div>
@@ -227,19 +380,26 @@ export function Compare({
               onKeyDown={(e) => {
                 if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
                 e.preventDefault()
+                e.stopPropagation()
                 setIntro(false)
                 setSplit(clamp(split + (e.key === 'ArrowLeft' ? -5 : 5), 2, 98))
               }}
               onDoubleClick={() => setSplit(50)}
               onPointerDown={(e) => {
                 e.stopPropagation()
-                const rect = e.currentTarget.parentElement!.getBoundingClientRect()
-                const move = (m: PointerEvent) =>
+                const parent = e.currentTarget.parentElement!
+                const move = (m: PointerEvent) => {
+                  const rect = parent.getBoundingClientRect()
                   setSplit(clamp(((m.clientX - rect.left) * 100) / rect.width, 2, 98))
+                }
+                const stop = () => {
+                  window.removeEventListener('pointermove', move)
+                  window.removeEventListener('pointerup', stop)
+                  window.removeEventListener('pointercancel', stop)
+                }
                 window.addEventListener('pointermove', move)
-                window.addEventListener('pointerup', () => window.removeEventListener('pointermove', move), {
-                  once: true,
-                })
+                window.addEventListener('pointerup', stop)
+                window.addEventListener('pointercancel', stop)
               }}
             >
               <b>
@@ -254,7 +414,11 @@ export function Compare({
             <b>Before</b>
             <span>
               {original}
-              {original === 'Original' && ` · ${source.width} × ${source.height}`}
+              {hasBeforeRef && result.beforeWidth && result.beforeHeight
+                ? ` · ${result.beforeWidth} × ${result.beforeHeight}`
+                : original === 'Original'
+                  ? ` · ${source.width} × ${source.height}`
+                  : ''}
             </span>
           </div>
         )}
@@ -262,17 +426,23 @@ export function Compare({
           <div className="comparisonLabel after">
             <b>After</b>
             <span>
-              Compressed · {codecs[result.codec].label} · {p.outputW} × {p.outputH}
+              Compressed · {codecs[result.codec].label} · {effOutW} × {effOutH}
             </span>
           </div>
         )}
       </div>
       <div className="playbar">
+        <button title="Previous frame (←)" onClick={() => stepFrame(-1)}>
+          <ChevronLeft />
+        </button>
         <button
           title={play ? 'Pause' : 'Play'}
           onClick={() => (play ? right.current?.pause() : void right.current?.play())}
         >
           {play ? <Pause /> : <Play />}
+        </button>
+        <button title="Next frame (→)" onClick={() => stepFrame(1)}>
+          <ChevronRight />
         </button>
         <input
           type="range"
@@ -280,7 +450,7 @@ export function Compare({
           min={0}
           max={result.duration}
           value={at}
-          step=".01"
+          step={1 / effFrameRate}
           onChange={(e) => {
             if (right.current) right.current.currentTime = +e.target.value
           }}
@@ -295,11 +465,17 @@ export function Compare({
       <p className="note">
         {result.captionsEmpty && 'No speech detected for captions. '}
         {result.rate} kbps · {devices[result.device]}
-        {result.quality ? ` · ${result.quality.metric} ${result.quality.score}/100` : ''}
+        {result.quality
+          ? ` · ${result.quality.metric} ${result.quality.score}/100${result.quality.captioned ? ' (*includes captions)' : ''}`
+          : ''}
         {isGif || afterUrl !== result.url ? ' · After shown as a high-quality H.264 copy' : ''} ·{' '}
         {zoom > 1 ? 'Drag to pan.' : 'Scroll to zoom.'} {comparing ? 'Drag the divider to compare. ' : ''}Hold{' '}
         <kbd>B</kbd> for Before.
-        {original !== 'Original' ? ' Before uses a playback copy.' : ''}
+        {hasBeforeRef
+          ? ' Before matched to preview timeline.'
+          : original !== 'Original'
+            ? ' Before uses a playback copy.'
+            : ''}
       </p>
     </Modal>
   )

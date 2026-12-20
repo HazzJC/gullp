@@ -24,6 +24,7 @@ export const captionModels = {
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin',
     file: 'ggml-tiny.bin',
     size: 77691713,
+    sha256: 'be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21',
     minBytes: 50_000_000,
   },
   base: {
@@ -33,6 +34,7 @@ export const captionModels = {
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin',
     file: 'ggml-base.bin',
     size: 147951465,
+    sha256: '60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe',
     minBytes: 100_000_000,
   },
 }
@@ -47,8 +49,12 @@ export const defaultCaptionSettings = {
 function parseTimestamp(str) {
   const m = String(str).trim().match(/^(\d+):(\d{2}):(\d{2})[,.](\d{1,3})$/)
   if (!m) return NaN
+  const h = Number(m[1])
+  const min = Number(m[2])
+  const s = Number(m[3])
+  if (min >= 60 || s >= 60) return NaN
   const ms = m[4].padEnd(3, '0')
-  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(ms) / 1000
+  return h * 3600 + min * 60 + s + Number(ms) / 1000
 }
 
 export function formatTimestamp(seconds) {
@@ -73,7 +79,7 @@ export function parseSrt(text) {
   if (!text || typeof text !== 'string') return []
   const normalized = text.replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim()
   if (!normalized) return []
-  const blocks = normalized.split(/\n{2,}/)
+  const blocks = normalized.split(/\n[ \t]*\n+/)
   const cues = []
   let nextId = 1
   for (const block of blocks) {
@@ -94,13 +100,23 @@ export function parseSrt(text) {
   return cues
 }
 
+function cleanCueText(text) {
+  return String(text || '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .join('\n')
+}
+
 export function formatSrt(cues) {
   if (!Array.isArray(cues)) return ''
   const valid = cues
     .map((c) => ({
       start: Math.max(0, Number(c.start) || 0),
       end: Math.max(0, Number(c.end) || 0),
-      text: String(c.text || '').trim(),
+      text: cleanCueText(c.text),
     }))
     .filter((c) => c.text && c.end > c.start)
     .sort((a, b) => a.start - b.start)
@@ -108,6 +124,19 @@ export function formatSrt(cues) {
     .map((c, i) => `${i + 1}\n${formatTimestamp(c.start)} --> ${formatTimestamp(c.end)}\n${c.text}`)
     .join('\n\n')
     .concat(valid.length ? '\n' : '')
+}
+
+// Rebase cue timestamps when playback speed changes from 1x to `speed`.
+export function scaleCues(cues, speed) {
+  if (!Array.isArray(cues) || !speed || speed === 1) return Array.isArray(cues) ? cues : []
+  return cues
+    .map((c, i) => ({
+      id: c.id ?? i + 1,
+      start: +(Math.max(0, Number(c.start) || 0) / speed).toFixed(3),
+      end: +(Math.max(0, Number(c.end) || 0) / speed).toFixed(3),
+      text: cleanCueText(c.text),
+    }))
+    .filter((c) => c.text && c.end > c.start)
 }
 
 // Rebase cues from full output timeline [0..total] onto a sub-range [from..to] starting at 0.

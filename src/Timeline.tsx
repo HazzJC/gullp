@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import { ZoomIn, ZoomOut } from 'lucide-react'
 import { clamp } from '../desktop/plan.mjs'
 import { time, type Edit, type Source, type Crop } from './model'
@@ -25,10 +25,14 @@ export function CropBox({ crop, update }: { crop: Crop; update: (c: Crop) => voi
         h: (edge.includes('b') ? clamp(y + h + dy, y + 0.08, 1) : y + h) - top,
       })
     }
+    const stop = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+    }
     window.addEventListener('pointermove', move)
-    window.addEventListener('pointerup', () => window.removeEventListener('pointermove', move), {
-      once: true,
-    })
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
   }
   return (
     <div className="cropFrame" ref={ref}>
@@ -56,36 +60,49 @@ export function CropBox({ crop, update }: { crop: Crop; update: (c: Crop) => voi
 function Filmstrip({ source }: { source: Source }) {
   const ref = useRef<HTMLCanvasElement>(null)
   useEffect(() => {
+    // A background playback copy may still be on its way.
+    if (!source.url) return
     const video = document.createElement('video')
     const canvas = ref.current!,
       ctx = canvas.getContext('2d')!
     video.muted = true
     let i = 0
+    let alive = true
     const next = () => {
+      if (!alive || i >= 12) return
       video.currentTime = ((i + 0.5) * source.duration) / 12
     }
     video.onloadedmetadata = next
     video.onseeked = () => {
-      if (!video.videoWidth) return
-      const w = video.videoWidth,
-        h = video.videoHeight,
-        scale = Math.max(120 / w, 80 / h)
-      ctx.drawImage(
-        video,
-        (w - 120 / scale) / 2,
-        (h - 80 / scale) / 2,
-        120 / scale,
-        80 / scale,
-        i * 120,
-        0,
-        120,
-        80
-      )
-      if (++i < 12) next()
+      if (!alive) return
+      if (video.videoWidth) {
+        const w = video.videoWidth,
+          h = video.videoHeight,
+          scale = Math.max(120 / w, 80 / h)
+        ctx.drawImage(
+          video,
+          (w - 120 / scale) / 2,
+          (h - 80 / scale) / 2,
+          120 / scale,
+          80 / scale,
+          i * 120,
+          0,
+          120,
+          80
+        )
+      }
+      i++
+      next()
+    }
+    video.onerror = () => {
+      if (!alive) return
+      i++
+      if (i < 12) next()
     }
     video.src = source.url
     return () => {
-      video.onloadedmetadata = video.onseeked = null
+      alive = false
+      video.onloadedmetadata = video.onseeked = video.onerror = null
       video.removeAttribute('src')
       video.load()
     }
@@ -114,6 +131,18 @@ function Offcut({ from, to, duration }: { from: number; to: number; duration: nu
   )
 }
 
+function parseTimeText(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const parts = trimmed.split(':').map((part) => part.trim())
+  if (parts.length > 3 || parts.some((p) => !p || !Number.isFinite(Number(p)))) return null
+  const nums = parts.map(Number)
+  if (nums.some((n) => n < 0)) return null
+  if (nums.length === 1) return nums[0]
+  if (nums.length === 2) return nums[0] * 60 + nums[1]
+  return nums[0] * 3600 + nums[1] * 60 + nums[2]
+}
+
 function TimeField({ value, change }: { value: number; change: (n: number) => void }) {
   const [text, setText] = useState(time(value, true))
   useEffect(() => setText(time(value, true)), [value])
@@ -121,20 +150,21 @@ function TimeField({ value, change }: { value: number; change: (n: number) => vo
     <input
       className="timeField"
       value={text}
-      title="Enter seconds or minutes:seconds"
+      title="Enter seconds, MM:SS, or HH:MM:SS"
       onFocus={(e) => e.target.select()}
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
       }}
       onBlur={() => {
-        const [s, m = 0] = text.split(':').reverse().map(Number)
+        const parsed = parseTimeText(text)
         setText(time(value, true))
-        if (text && Number.isFinite(s + m)) change(m * 60 + s)
+        if (parsed != null) change(parsed)
       }}
     />
   )
 }
+
 function Waveform({
   peaks,
   duration,
@@ -181,6 +211,7 @@ export function Timeline({
   mark,
   snip,
   reset,
+  restoreCut,
 }: {
   source: Source
   edit: Edit
@@ -189,11 +220,13 @@ export function Timeline({
   seek: (n: number) => void
   update: (v: Partial<Edit>) => void
   reset: () => void
+  restoreCut?: (index: number) => void
   mark?: number
   snip?: { id: number; from: number; to: number }
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const zoomAnchor = useRef<number | null>(null)
   const { duration: d } = source
   const [zoom, setZoom] = useState(1)
   const [trimming, setTrimming] = useState('')
@@ -214,6 +247,13 @@ export function Timeline({
     setLast(snip)
     release('cut')
   }, [snip])
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current
+    if (!scroller || zoomAnchor.current == null) return
+    const frac = zoomAnchor.current
+    zoomAnchor.current = null
+    if (zoom > 1) scroller.scrollLeft = frac * scroller.scrollWidth - scroller.clientWidth / 2
+  }, [zoom])
   // Keep playhead scrolled into view when zoomed in.
   useEffect(() => {
     const scroller = scrollRef.current
@@ -226,14 +266,8 @@ export function Timeline({
   }, [at, zoom, d, trimming])
   function changeZoom(next: number) {
     const clamped = clamp(next, 1, 16)
-    const scroller = scrollRef.current
-    const frac = at / Math.max(0.01, d)
+    zoomAnchor.current = at / Math.max(0.01, d)
     setZoom(clamped)
-    if (scroller && clamped > 1) {
-      requestAnimationFrame(() => {
-        scroller.scrollLeft = frac * scroller.scrollWidth - scroller.clientWidth / 2
-      })
-    }
   }
   const { start, end, cuts } = edit
   const pct = (v: number) => (100 * v) / d + '%'
@@ -255,34 +289,45 @@ export function Timeline({
       setTrimming(part)
       setEdge('')
     }
-    const rect = ref.current!.getBoundingClientRect()
     let position = part === 'start' ? start : end
     const move = (event: { clientX: number }) => {
+      const stripEl = ref.current
+      if (!stripEl) return
+      const rect = stripEl.getBoundingClientRect()
       const t = clamp((event.clientX - rect.left) / rect.width, 0, 1) * d
       position =
         part === 'start' ? Math.min(end - Math.min(0.25, d), t) : Math.max(start + Math.min(0.25, d), t)
       set(part, t)
     }
+    const stop = () => {
+      setTrimming('')
+      if (part !== 'seek') {
+        const before = part === 'start' ? start : end
+        const removed = part === 'start' ? position > before : position < before
+        setLast(
+          removed
+            ? { from: Math.min(before, position), to: Math.max(before, position), id: performance.now() }
+            : undefined
+        )
+        release(part)
+      }
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+    }
     if (part === 'seek') move(e)
     window.addEventListener('pointermove', move)
-    window.addEventListener(
-      'pointerup',
-      () => {
-        setTrimming('')
-        if (part !== 'seek') {
-          const before = part === 'start' ? start : end
-          const removed = part === 'start' ? position > before : position < before
-          setLast(
-            removed
-              ? { from: Math.min(before, position), to: Math.max(before, position), id: performance.now() }
-              : undefined
-          )
-          release(part)
-        }
-        window.removeEventListener('pointermove', move)
-      },
-      { once: true }
-    )
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+  }
+  function handleTrimKey(part: 'start' | 'end', e: React.KeyboardEvent) {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
+    e.preventDefault()
+    e.stopPropagation()
+    const step = e.shiftKey ? 1 / Math.max(1, source.fps) : 0.5
+    const delta = e.key === 'ArrowRight' ? step : -step
+    set(part, (part === 'start' ? start : end) + delta)
+    release(part)
   }
   const operation = trimming || (mark != null ? 'mark' : edge)
   const location =
@@ -315,12 +360,45 @@ export function Timeline({
           <Waveform peaks={peaks} duration={d} start={start} end={end} />
           <div className="shade" style={{ width: pct(start) }} />
           <div className="shade" style={{ left: pct(end), right: 0 }} />
-          {cuts.map(([a, b]) => (
-            <div className="removed" key={a} style={{ left: pct(a), width: pct(b - a) }} />
+          {cuts.map(([a, b], i) => (
+            <div
+              className="removed"
+              key={a}
+              style={{ left: pct(a), width: pct(b - a), cursor: restoreCut ? 'pointer' : undefined }}
+              title={`Cut ${time(a, true)} – ${time(b, true)}${restoreCut ? ' (click to restore)' : ''}`}
+              onPointerDown={(e) => {
+                if (restoreCut) e.stopPropagation()
+              }}
+              onClick={(e) => {
+                if (!restoreCut) return
+                e.stopPropagation()
+                restoreCut(i)
+              }}
+            />
           ))}
           <div className="selection" style={{ left: pct(start), right: pct(d - end) }}>
-            <b title="Trim start (I)" onPointerDown={(e) => drag(e, 'start')} />
-            <b title="Trim end (O)" onPointerDown={(e) => drag(e, 'end')} />
+            <b
+              role="slider"
+              tabIndex={0}
+              aria-label="Trim start"
+              aria-valuemin={0}
+              aria-valuemax={Number(end.toFixed(2))}
+              aria-valuenow={Number(start.toFixed(2))}
+              title="Trim start (I)"
+              onKeyDown={(e) => handleTrimKey('start', e)}
+              onPointerDown={(e) => drag(e, 'start')}
+            />
+            <b
+              role="slider"
+              tabIndex={0}
+              aria-label="Trim end"
+              aria-valuemin={Number(start.toFixed(2))}
+              aria-valuemax={Number(d.toFixed(2))}
+              aria-valuenow={Number(end.toFixed(2))}
+              title="Trim end (O)"
+              onKeyDown={(e) => handleTrimKey('end', e)}
+              onPointerDown={(e) => drag(e, 'end')}
+            />
           </div>
           <i className="head" style={{ left: pct(at) }} />
           {mark != null && (
