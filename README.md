@@ -1,26 +1,106 @@
-﻿[![Gullp!](docs/media/banner.png)](https://hazzjc.github.io/gullp/)
+﻿<p align="center">
+  <a href="https://hazzjc.github.io/gullp/">
+    <img src="docs/media/banner.png" alt="Gullp! local video compressor for Discord" width="100%" />
+  </a>
+</p>
 
-# Gullp!
+<h1 align="center">Gullp!</h1>
 
-Gullp! is a free Windows app that compresses videos to fit Discord's upload limits. It runs locally with FFmpeg bundled in. macOS support is in progress, and there's a [project page](https://hazzjc.github.io/gullp/) with a higher-res demo.
+<p align="center">
+  Free desktop app that compresses videos to fit Discord's upload limits.<br />
+  Runs locally on Windows with FFmpeg bundled in. macOS support is in progress.
+</p>
 
-**[Download the latest Windows build](https://github.com/HazzJC/gullp/releases/latest)** (v1.1.0, [release notes](https://github.com/HazzJC/gullp/releases/tag/v1.1.0)).
+<p align="center">
+  <a href="https://github.com/HazzJC/gullp/releases/latest">
+    <img src="https://img.shields.io/badge/Download_for_Windows-007d82?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" />
+  </a>
+  &nbsp;
+  <a href="https://hazzjc.github.io/gullp/">
+    <img src="https://img.shields.io/badge/Project_Page-142f41?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Project Page" />
+  </a>
+</p>
 
-![Gullp! demo](docs/media/demo.gif)
+<p align="center">
+  <a href="https://github.com/HazzJC/gullp/releases/latest">
+    <img src="https://img.shields.io/github/v/release/HazzJC/gullp?label=Latest&color=007d82" alt="Latest release" />
+  </a>
+  <a href="https://github.com/HazzJC/gullp/releases">
+    <img src="https://img.shields.io/github/downloads/HazzJC/gullp/total?label=Downloads&color=006b8b" alt="Total downloads" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Windows_10%2F11-blue" alt="Windows 10/11" />
+  <img src="https://img.shields.io/badge/macOS-In_Progress-lightgrey" alt="macOS in progress" />
+</p>
 
-[Watch the full MP4](docs/media/demo.mp4)
+<p align="center">
+  <a href="https://hazzjc.github.io/gullp/#demo">
+    <img src="docs/media/demo.gif" alt="Gullp! demo" width="840" />
+  </a>
+  <br />
+  <sub><a href="docs/media/demo.mp4">Watch the full MP4</a></sub>
+</p>
 
-## What it does
+## Download
 
-- Fits clips to 10 MB, 50 MB, 500 MB, or a custom size. If an export lands slightly over the limit, it re-encodes a bit smaller automatically. A clip that already fits, with no crop, cuts or effects, is copied untouched in a second.
-- Picks resolution, bitrate and frame rate for you, including smooth 60 fps when the budget allows. Or use a preset (Balanced, Gameplay 60fps, Meme GIF, Voice clip) or a quality level instead of a size.
-- Trim the start and end, cut up to 50 middle sections, crop, change speed from 0.5× to 4×, add fades and auto captions, or split a long recording into multiple parts.
-- Find downtime (quiet or frozen stretches) and Find highlights (loud moments) help you jump straight to the parts worth keeping.
-- Pick which audio tracks to keep, adjust their volume, mix them down, or normalize loudness. Useful for OBS and ShadowPlay clips that record game audio and your mic on separate tracks.
-- Render a short preview before committing to a full export. You can compare before and after with a divider slider, zoom in up to 8x, hold `B` to flash the original, step frame by frame, and check the 0-100 quality score. The Before side is frame-matched to the preview, so it stays in sync through cuts and speed changes.
-- Drag the finished clip into Discord, copy it to your clipboard (`Ctrl+V` into chat), or save it to a folder.
-- Point Gullp! at your recordings folders (OBS, ShadowPlay, Medal and SteelSeries are found automatically) and new clips show up in an inbox bar. Compress them one at a time, or all at once. You can also drop several videos to batch compress them.
-- Switch between a day and night harbour with animated seagulls, crabs, skipping fish and an aurora after dark.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Windows (x64)</h3>
+      <p>Portable zip with FFmpeg 9.1 bundled inside. No installer or extra setup needed.</p>
+      <p>
+        <a href="https://github.com/HazzJC/gullp/releases/latest">
+          <img src="https://img.shields.io/badge/Download_Latest_Zip-007d82?style=for-the-badge" alt="Download Latest Zip" />
+        </a>
+      </p>
+      <p><sub>Extract the zip and run <code>Gullp.exe</code> (keep the rest of the folder beside it). <a href="https://github.com/HazzJC/gullp/releases">All releases &amp; notes</a>.</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>macOS</h3>
+      <p>In progress. Prebuilt macOS downloads are not published yet.</p>
+      <p>
+        <a href="#build-from-source">
+          <img src="https://img.shields.io/badge/Build_from_Source-556b78?style=for-the-badge" alt="Build from Source" />
+        </a>
+      </p>
+      <p><sub>Apple Silicon and Intel FFmpeg fetch targets are included in the repo for testing.</sub></p>
+    </td>
+  </tr>
+</table>
+
+## Features
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Discord limits &amp; presets</h3>
+      Target 10 MB, 50 MB, 500 MB, or a custom size. Picks resolution, bitrate, and 30/60 fps for you, or lets you pick a preset (Balanced, Gameplay 60fps, Meme GIF, Voice clip) or quality mode. Re-encodes slightly smaller if an export overshoots. Clips that already fit copy untouched in a second.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Trim, cut, crop &amp; captions</h3>
+      Trim start/end, cut up to 50 middle sections, crop, change speed (0.5× to 4×), add fades and local auto captions, or split long clips into multiple parts. Find downtime and Find highlights jump straight to quiet stretches or loud moments.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Multi-track audio</h3>
+      Built for OBS and ShadowPlay clips that record game audio and your mic on separate tracks. Pick which tracks to keep, adjust per-track volume, mix them down, or normalize loudness.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Frame-matched preview</h3>
+      Render a short preview before a full export. Compare Before and After with a divider slider, zoom up to 8×, step frame-by-frame, hold <code>B</code> to flash the original, and check the 0–100 quality score.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>Fast sharing &amp; clips inbox</h3>
+      Drag the finished clip directly into Discord, copy it to your clipboard (<code>Ctrl+V</code> into chat), or save it. Finds OBS, ShadowPlay, Medal, and SteelSeries folders automatically, and supports batch compression.
+    </td>
+    <td width="50%" valign="top">
+      <h3>Day &amp; night harbour</h3>
+      Switch between day and night harbour themes with animated seagulls, crabs, skipping fish, and an aurora after dark.
+    </td>
+  </tr>
+</table>
 
 ## Screenshots
 
@@ -52,41 +132,11 @@ Gullp! is a free Windows app that compresses videos to fit Discord's upload limi
   <sub>Export</sub>
 </p>
 
-## Running and building
-
-If you have a packaged Windows build, open `release\Gullp\Gullp.exe` and keep the rest of the folder beside it. FFmpeg 9.1 is bundled in `resources\ffmpeg`. If it's missing, Gullp! looks for `ffmpeg` on your PATH.
-
-To build from source, you need Node.js 24+ on Windows. The first run downloads FFmpeg 9.1 into `vendor/ffmpeg` and checks its SHA-256 hash.
-
-```powershell
-npm.cmd ci
-npm.cmd start              # build and open Gullp!
-npm.cmd test               # engine tests
-npm.cmd run test:ui        # desktop UI tests
-npm.cmd run package        # build Windows folder in release\Gullp
-node tests/desktop.cjs --packaged
-npm.cmd run capture        # refresh README/site screenshots, banner and demo
-```
-
-Download FFmpeg directly or for macOS:
-
-```powershell
-npm.cmd run ffmpeg
-npm.cmd run ffmpeg -- --target darwin-arm64   # or darwin-x64 (untested)
-```
-
-Re-render the 3D seagull animations with Blender 5:
-
-```powershell
-blender -b --factory-startup -P scripts/crew.py -- wave sleep snip scan press shine fly listen cheer deliver
-node scripts/atlas.mjs
-```
-
-A few useful editor shortcuts: `I` and `O` set start/end, `←`/`→` step 1 second (`Shift` for 1 frame), and in Compare, holding `B` shows the original while `←`/`→` step one frame.
+A few useful shortcuts: `I` and `O` set start/end, `←`/`→` step 1 second (`Shift` for 1 frame), and in Compare, holding `B` shows the original while `←`/`→` step one frame.
 
 ## Codecs and hardware
 
-The default is H.264/AAC in MP4, which plays everywhere in Discord. If you want smaller files or a GIF, open Advanced controls.
+The default is H.264/AAC in MP4, which plays everywhere in Discord. Other codecs and GIF export are under Advanced controls.
 
 | Codec | Container | Audio | Notes |
 | --- | --- | --- | --- |
@@ -115,3 +165,31 @@ Gullp! accepts MP4, MOV, MKV, WebM, AVI, WMV, and MPEG files. It keeps the main 
 - Sample video: [flower.mp4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) from MDN's CC0 video examples.
 - Font: [DM Sans](https://fonts.google.com/specimen/DM+Sans) under the SIL Open Font License.
 - Seagull crew: original low-poly models and animations using [Low-poly Seagull by anadaren](https://sketchfab.com/3d-models/7f16c26621d4475a8ae4e2603286a3e1) as reference. The harbour artwork and app logo are original SVGs.
+
+## Build from source
+
+Requires Node.js 24+ on Windows. The first run downloads FFmpeg 9.1 into `vendor/ffmpeg` and checks its SHA-256 hash.
+
+```powershell
+npm.cmd ci
+npm.cmd start              # build and open Gullp!
+npm.cmd test               # engine tests
+npm.cmd run test:ui        # desktop UI tests
+npm.cmd run package        # build Windows folder in release\Gullp
+node tests/desktop.cjs --packaged
+npm.cmd run capture        # refresh README/site screenshots, banner and demo
+```
+
+Download FFmpeg directly or for macOS:
+
+```powershell
+npm.cmd run ffmpeg
+npm.cmd run ffmpeg -- --target darwin-arm64   # or darwin-x64 (untested)
+```
+
+Re-render the 3D seagull animations with Blender 5:
+
+```powershell
+blender -b --factory-startup -P scripts/crew.py -- wave sleep snip scan press shine fly listen cheer deliver
+node scripts/atlas.mjs
+```
