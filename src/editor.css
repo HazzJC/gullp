@@ -533,6 +533,53 @@ input[type='range'] {
   cursor: pointer;
   min-width: 0;
 }
+.resolution input {
+  margin-bottom: 0;
+}
+/* The thumb's centre stops half its width short of each end, so the notches do too. */
+.notches {
+  position: relative;
+  height: 27px;
+  margin: 0 8px;
+}
+.notches button {
+  position: absolute;
+  left: calc(var(--at) * 100%);
+  translate: -50%;
+  padding: 7px 3px 2px;
+  border: 0;
+  background: none;
+  color: var(--muted, #5b7280);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  cursor: pointer;
+}
+.notches button:before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.55;
+  transition:
+    height 0.25s var(--spring),
+    opacity 0.2s;
+}
+.notches button:hover,
+.notches button.on {
+  color: var(--blue);
+}
+.notches button.on {
+  font-weight: 750;
+}
+.notches button.on:before {
+  height: 9px;
+  opacity: 1;
+}
 .estimate {
   padding-top: 15px;
   margin: 12px 0 2px;

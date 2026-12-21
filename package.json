@@ -1,6 +1,6 @@
 {
   "name": "gullp",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "Local video compression for Discord",
   "main": "desktop/main.cjs",

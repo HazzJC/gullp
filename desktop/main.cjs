@@ -1453,7 +1453,10 @@ app.whenReady().then(async () => {
     )
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (event) => event.preventDefault())
-  win.webContents.session.setPermissionRequestHandler((_w, _p, callback) => callback(false))
+  // The page needs no permissions, apart from the video player's own fullscreen button.
+  win.webContents.session.setPermissionRequestHandler((_w, permission, callback) =>
+    callback(permission === 'fullscreen')
+  )
   win.on('focus', () => scheduleInboxRefresh())
   startInboxWatchers()
   await win.loadFile(index)

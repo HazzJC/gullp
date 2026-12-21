@@ -304,6 +304,8 @@ export function plan(source, edit, spans = kept(edit.start, edit.end, edit.cuts)
     limit,
     floor,
     ceiling,
+    aspect,
+    fullSize: ceiling === h,
     outputW: copy ? source.width : outputW,
     outputH: copy ? source.height : outputH,
     estimate,
@@ -314,6 +316,20 @@ export function plan(source, edit, spans = kept(edit.start, edit.end, edit.cuts)
         ? true
         : target >= 0.1 && target <= 100000 && (copy || (isGif ? gifFeasible : bitrate <= limit))),
   }
+}
+
+// The usual video sizes that fit this clip, in its own shape. Sizes are named by the shorter side, so
+// a 1080 × 1920 phone clip is 1080p too. The largest allowed size always gets a notch.
+export function resolutionStops({ floor, ceiling, aspect, fullSize = true }) {
+  const stop = (height, original = false) => {
+    const width = Math.max(2, Math.round((height * aspect) / 2) * 2)
+    const short = Math.min(width, height)
+    return { height, width, original, label: short === 2160 ? '4K' : String(short) }
+  }
+  const usual = [240, 360, 480, 720, 1080, 1440, 2160]
+    .map((short) => aspect < 1 ? Math.round(short / aspect / 2) * 2 : short)
+    .filter((height) => height >= floor && height < ceiling * 0.93)
+  return [...usual.map((height) => stop(height)), stop(ceiling, fullSize)]
 }
 
 // Kept spans that sit close together share one input and decoder. A long gap starts a new input

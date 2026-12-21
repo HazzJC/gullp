@@ -66,6 +66,7 @@ import {
 } from './model'
 import { Modal, Targets, Toast, type Notice } from './common'
 import { Count, Shrink, morph } from './motion'
+import { Resolution } from './Resolution'
 import { Compare } from './Compare'
 import { CaptionsModal } from './CaptionsModal'
 import { CropBox, Timeline } from './Timeline'
@@ -1284,18 +1285,7 @@ export function Editor({
                   ))}
                 </select>
               </label>
-              <label>
-                Resolution <strong>{p.outputH}p</strong>
-                <input
-                  aria-label="Resolution"
-                  type="range"
-                  min={p.floor}
-                  max={p.ceiling}
-                  step={2}
-                  value={p.outputH}
-                  onChange={(e) => refine({ height: +e.target.value })}
-                />
-              </label>
+              <Resolution shape={p} change={(height) => refine({ height })} />
               {!isGif && !qualityMode && (
                 <label>
                   Video bitrate <strong>{p.bitrate} kbps</strong>

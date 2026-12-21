@@ -842,6 +842,28 @@ test('planner: auto 60 fps, keep-original, Opus audio, span grouping and CPU pre
   assert.equal(plan(shadowplay, { ...edit, end: 30, target: 50, fps: 30 }).frameRate, 30)
   assert.equal(plan(base, edit).frameRate, 30, 'tight budgets stay at 30 fps')
 
+  // Resolution notches use the usual sizes in the clip's own shape, up to its full size.
+  const { resolutionStops } = await import('../desktop/plan.mjs')
+  const notches = (width, height, codec = 'h264') =>
+    resolutionStops(plan({ ...base, width, height }, { ...edit, codec })).map(
+      (s) => `${s.label}:${s.width}x${s.height}`
+    )
+  assert.deepEqual(notches(3840, 2160), [
+    '240:426x240',
+    '360:640x360',
+    '480:854x480',
+    '720:1280x720',
+    '1080:1920x1080',
+    '1440:2560x1440',
+    '4K:3840x2160',
+  ])
+  assert.deepEqual(notches(1080, 1920).slice(-3), ['480:480x854', '720:720x1280', '1080:1080x1920'])
+  assert.deepEqual(notches(3440, 1440).slice(-2), ['1080:2580x1080', '1440:3440x1440'])
+  assert.deepEqual(notches(1920, 1088).slice(-2), ['720:1270x720', '1088:1920x1088'], 'no near duplicates')
+  // GIFs are limited to 720 pixels on their longer side.
+  assert.deepEqual(notches(3840, 2160, 'gif'), ['240:426x240', '360:640x360', '404:718x404'])
+  assert.equal(notches(160, 90).length, 1)
+
   // Keep the original only when it fits and nothing changes the picture or sound.
   const small = {
     ...base,
