@@ -33,6 +33,7 @@ export type Prefs = {
   useMiB: boolean
   whisperGpu: boolean
   keepOriginal: boolean
+  batchMixTracks: boolean
 }
 export type CaptionModelId = 'tiny' | 'base'
 export type CaptionSize = 'small' | 'medium' | 'large'
@@ -90,7 +91,7 @@ export type ModelStatus = {
   size: number
   models: Record<CaptionModelId, CaptionModelInfo>
 }
-export type QualityScore = { score: number; metric: 'VMAF' | 'SSIM'; captioned?: boolean }
+export type QualityScore = { score: number; metric: 'VMAF' | 'SSIM' }
 export type Result = {
   width: number
   height: number
@@ -148,6 +149,7 @@ export const defaultPrefs: Prefs = {
   useMiB: false,
   whisperGpu: false,
   keepOriginal: true,
+  batchMixTracks: false,
 }
 export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
   start: 0,

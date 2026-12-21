@@ -94,26 +94,76 @@ const encodePresets: {
   {
     id: 'balanced',
     label: 'Balanced',
-    apply: () => ({ edit: { mode: 'size', height: 0, rate: 0, fps: 0, speed: 1, audio: 0 }, codec: 'h264' }),
+    apply: () => ({
+      edit: {
+        mode: 'size',
+        height: 0,
+        rate: 0,
+        fps: 0,
+        speed: 1,
+        audio: 0,
+        muted: false,
+        denoise: false,
+        denoiseTracks: [],
+        normalize: false,
+      },
+      codec: 'h264',
+    }),
   },
   {
     id: 'gameplay',
     label: 'Gameplay 60fps',
     apply: (source) => ({
-      edit: { mode: 'size', height: Math.min(720, source.height), fps: source.fps >= 60 ? 60 : source.fps, rate: 0, speed: 1 },
+      edit: {
+        mode: 'size',
+        height: Math.min(720, source.height),
+        fps: source.fps >= 60 ? 60 : source.fps,
+        rate: 0,
+        speed: 1,
+        audio: 0,
+        muted: false,
+        denoise: false,
+        denoiseTracks: [],
+        normalize: false,
+      },
       codec: 'h264',
     }),
   },
   {
     id: 'gif',
     label: 'Meme GIF',
-    apply: () => ({ edit: { mode: 'size', height: 360, fps: 12, muted: true, speed: 1 }, codec: 'gif' }),
+    apply: () => ({
+      edit: {
+        mode: 'size',
+        height: 360,
+        fps: 12,
+        rate: 0,
+        audio: 0,
+        muted: true,
+        speed: 1,
+        denoise: false,
+        denoiseTracks: [],
+        normalize: false,
+      },
+      codec: 'gif',
+    }),
   },
   {
     id: 'voice',
     label: 'Voice clip',
     apply: () => ({
-      edit: { mode: 'size', height: 360, fps: 15, audio: 96, normalize: true, denoise: true, rate: 0 },
+      edit: {
+        mode: 'size',
+        height: 360,
+        fps: 15,
+        audio: 96,
+        muted: false,
+        speed: 1,
+        normalize: true,
+        denoise: true,
+        denoiseTracks: [],
+        rate: 0,
+      },
       codec: 'h264',
     }),
   },
@@ -218,6 +268,7 @@ export function Editor({
   const [refining, setRefining] = useState<'listen' | 'shine'>()
   const refinement = useRef<number>(0)
   const copyTimer = useRef<number>(0)
+  const freePlayEnd = useRef<number | null>(null)
   const refine = (change: Partial<Edit>) => {
     update(change)
     const audio = [
@@ -295,13 +346,18 @@ export function Editor({
     }
   }, [source.url, source.audio, tracksKey])
   function seek(t: number) {
+    freePlayEnd.current = null
     video.current!.pause()
     video.current!.currentTime = t
     setAt(t)
   }
   function toggle() {
     const v = video.current!
-    if (!v.paused) return v.pause()
+    if (!v.paused) {
+      freePlayEnd.current = null
+      return v.pause()
+    }
+    freePlayEnd.current = null
     if (!p.spans.length) return
     if (v.currentTime >= edit.end - 0.01 || v.currentTime < edit.start) v.currentTime = p.spans[0][0]
     void v.play().catch(() => {})
@@ -377,12 +433,20 @@ export function Editor({
     function tick() {
       const v = video.current!,
         t = v.currentTime
-      const next = p.spans.find(([, b]) => b > t + 0.001)
-      if (!next) {
-        v.pause()
-        return
+      if (freePlayEnd.current != null) {
+        if (t >= freePlayEnd.current - 0.01) {
+          freePlayEnd.current = null
+          v.pause()
+          return
+        }
+      } else {
+        const next = p.spans.find(([, b]) => b > t + 0.001)
+        if (!next) {
+          v.pause()
+          return
+        }
+        if (t < next[0]) v.currentTime = next[0]
       }
-      if (t < next[0]) v.currentTime = next[0]
       const now = performance.now()
       if (now - lastPaint >= 50) {
         lastPaint = now
@@ -514,7 +578,7 @@ export function Editor({
         const factor = clamp(actualBps / plannedBps, 0.4, 2.0)
         setCalibration({ key: calKey, factor })
       } else if (isGif && p.estimate > 0) {
-        const plannedGifBps = (p.estimate * 1e6) / Math.max(0.1, p.duration)
+        const plannedGifBps = (p.estimate * unitBytes(prefs.useMiB)) / Math.max(0.1, p.duration)
         if (plannedGifBps > 0)
           setCalibration({ key: calKey, factor: clamp(actualBps / plannedGifBps, 0.3, 2.5) })
       }
@@ -662,7 +726,11 @@ export function Editor({
     checkpoint()
     const applied = preset.apply(source)
     if (applied.codec) setPrefs({ ...prefs, codec: applied.codec })
-    refine(applied.edit)
+    const editPatch =
+      presetId === 'voice' && tracks.length > 1
+        ? { ...applied.edit, denoiseTracks: [...p.tracks] }
+        : applied.edit
+    refine(editPatch)
     setNotice({ id: performance.now(), message: `Applied ${preset.label} preset` })
   }
   const candidates = (suggestions || [])
@@ -670,7 +738,16 @@ export function Editor({
     .map((s) => ({ ...s, start: Math.max(edit.start, s.start) + 0.2, end: Math.min(edit.end, s.end) - 0.2 }))
     .filter((s) => s.end - s.start >= 1 && !edit.cuts.some(([a, b]) => a <= s.start && b >= s.end))
   const customCrop = edit.crop.w !== 1 || edit.crop.h !== 1
-  const custom = !!(edit.rate || edit.height || edit.fps || edit.audio || edit.speed !== 1 || qualityMode)
+  const custom = !!(
+    edit.rate ||
+    edit.height ||
+    edit.fps ||
+    edit.audio ||
+    edit.speed !== 1 ||
+    edit.fadeIn > 0 ||
+    edit.fadeOut > 0 ||
+    qualityMode
+  )
   const parts = useMemo(() => splitCount(source, edit), [source, edit])
   const displayEstimate = calibratedEstimate ?? p.estimate
   const vstyle: CSSProperties = cropping
@@ -1036,7 +1113,16 @@ export function Editor({
                 <select
                   aria-label="Format"
                   value={prefs.codec}
-                  onChange={(e) => setPrefs({ ...prefs, codec: e.target.value as Codec })}
+                  onChange={(e) => {
+                    const nextCodec = e.target.value as Codec
+                    const patch: Partial<Edit> = {}
+                    if ((nextCodec === 'gif') !== isGif && edit.fps) patch.fps = 0
+                    if (edit.mode === 'quality' && nextCodec !== 'gif') {
+                      patch.crf = defaultCrf[nextCodec] || 23
+                    }
+                    setPrefs({ ...prefs, codec: nextCodec })
+                    if (Object.keys(patch).length) refine(patch)
+                  }}
                 >
                   {Object.entries(codecs).map(([key, c]) => (
                     <option key={key} value={key}>
@@ -1391,8 +1477,11 @@ export function Editor({
               <button
                 onClick={() => {
                   seek(h.start)
+                  freePlayEnd.current = h.end
                   setReviewHighlights(false)
-                  toggle()
+                  void video.current?.play().catch(() => {
+                    freePlayEnd.current = null
+                  })
                 }}
               >
                 <Play />

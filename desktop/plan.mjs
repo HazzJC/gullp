@@ -275,7 +275,7 @@ export function plan(source, edit, spans = kept(edit.start, edit.end, edit.cuts)
   const estimate = copy
     ? (source.bytes * rawDuration) / source.duration / bytesPerUnit
     : isGif
-      ? (outputW * outputH * frameRate * duration * 0.85) / 8000000 + 0.02
+      ? (outputW * outputH * frameRate * duration * 0.85) / (bytesPerUnit * 8) + 0.02
       : ((bitrate + sound + 3) * duration + 80) / kbitsPerUnit
   const gifFeasible =
     !isGif ||

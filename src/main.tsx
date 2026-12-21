@@ -64,6 +64,7 @@ function readPrefs(): Prefs {
     prefs.useMiB = !!prefs.useMiB
     prefs.whisperGpu = !!prefs.whisperGpu
     prefs.keepOriginal = prefs.keepOriginal !== false
+    prefs.batchMixTracks = !!prefs.batchMixTracks
     return prefs
   } catch {
     return defaultPrefs
@@ -241,6 +242,7 @@ function App({
         slow: prefs.slow,
         notify: prefs.notify,
         keepOriginal: prefs.keepOriginal,
+        batchMixTracks: prefs.batchMixTracks,
       })
     )
     if (results) {
@@ -638,6 +640,17 @@ function App({
             A clip under the target with no crop, cuts or effects is copied untouched: instant, full quality.
           </p>
           <label className="row checkRow">
+            <span>Mix all audio tracks in batch mode</span>
+            <input
+              type="checkbox"
+              checked={prefs.batchMixTracks}
+              onChange={(e) => setPrefs({ ...prefs, batchMixTracks: e.target.checked })}
+            />
+          </label>
+          <p className="note">
+            Off keeps track 1 only so OBS recordings with a combined track aren&apos;t doubled.
+          </p>
+          <label className="row checkRow">
             <span>Notify when an export finishes</span>
             <input
               type="checkbox"
@@ -817,6 +830,20 @@ function App({
                       </span>
                       <GripVertical />
                     </div>
+                    <button
+                      className="secondary icon"
+                      title="Save this file"
+                      onClick={() =>
+                        void api
+                          .save(item.id)
+                          .then((dest) => {
+                            if (dest) setNotice({ id: performance.now(), message: 'Saved ' + item.name })
+                          })
+                          .catch((e) => setError(formatError(e, 'Could not save file.')))
+                      }
+                    >
+                      <Download />
+                    </button>
                     <button
                       className="secondary icon"
                       title="Copy to clipboard for Discord (Ctrl+V)"

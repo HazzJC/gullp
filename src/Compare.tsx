@@ -178,6 +178,9 @@ export function Compare({
       } else if (a.playbackRate !== effSpeed) {
         a.playbackRate = effSpeed
       }
+      if (!aligningStart && a.paused && a.readyState >= 2) {
+        void a.play().catch(() => {})
+      }
     }
     const schedule = () => {
       cancelSchedule()
@@ -285,13 +288,9 @@ export function Compare({
           {result.quality && (
             <span
               className={'qualityBadge ' + qualityTone}
-              title={
-                `Measured with ${result.quality.metric}` +
-                (result.quality.captioned ? ' · Includes burned-in captions, which lower the raw score' : '')
-              }
+              title={`Measured with ${result.quality.metric}`}
             >
               Quality <strong>{result.quality.score}/100</strong>
-              {result.quality.captioned ? ' *' : ''}
             </span>
           )}
         </div>
@@ -353,6 +352,7 @@ export function Compare({
               <video
                 src={beforeSrc}
                 muted
+                loop={isGif}
                 ref={left}
                 style={
                   hasBeforeRef
@@ -465,9 +465,7 @@ export function Compare({
       <p className="note">
         {result.captionsEmpty && 'No speech detected for captions. '}
         {result.rate} kbps · {devices[result.device]}
-        {result.quality
-          ? ` · ${result.quality.metric} ${result.quality.score}/100${result.quality.captioned ? ' (*includes captions)' : ''}`
-          : ''}
+        {result.quality ? ` · ${result.quality.metric} ${result.quality.score}/100` : ''}
         {isGif || afterUrl !== result.url ? ' · After shown as a high-quality H.264 copy' : ''} ·{' '}
         {zoom > 1 ? 'Drag to pan.' : 'Scroll to zoom.'} {comparing ? 'Drag the divider to compare. ' : ''}Hold{' '}
         <kbd>B</kbd> for Before.

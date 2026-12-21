@@ -123,6 +123,18 @@ function safeOutputBase(file, suffix) {
   return truncated + suffix
 }
 
+function uniqueOutputName(baseName, ext, used) {
+  const keyOf = (name) => (process.platform === 'win32' ? name.toLowerCase() : name)
+  let name = `${baseName}.${ext}`
+  let n = 2
+  while (used.has(keyOf(name))) {
+    name = `${baseName}-${n}.${ext}`
+    n++
+  }
+  used.add(keyOf(name))
+  return name
+}
+
 function extractVideoArg(argv) {
   for (const arg of argv.slice(app.isPackaged ? 1 : 2)) {
     if (!arg || arg.startsWith('-')) continue
@@ -368,13 +380,15 @@ async function scanInbox() {
       const ext = path.extname(lower)
       if (!videoExtSet.has(ext)) continue
       if (/-gullp\b/i.test(entry.name) || /-part\d+\b/i.test(entry.name)) continue
-      if (seen.has(fullPath)) continue
+      const seenKey =
+        process.platform === 'win32' ? path.resolve(fullPath).toLowerCase() : path.resolve(fullPath)
+      if (seen.has(seenKey)) continue
       try {
         const st = await fsp.stat(fullPath)
         if (st.size < 16384 || st.mtimeMs < cutoff) continue
         // Skip files modified within the last 1.5s that may still be recording/writing.
         if (Date.now() - st.mtimeMs < 1500) continue
-        seen.add(fullPath)
+        seen.add(seenKey)
         found.push({ path: fullPath, name: entry.name, bytes: st.size, mtime: st.mtimeMs, folder: label })
       } catch {}
     }
@@ -402,7 +416,7 @@ function startInboxWatchers() {
   }
   for (const [dir, , depth] of recordingFolders()) {
     try {
-      const w = fs.watch(dir, { recursive: depth > 0 && process.platform === 'win32' }, () =>
+      const w = fs.watch(dir, { recursive: depth > 0 && (process.platform === 'win32' || mac) }, () =>
         scheduleInboxRefresh()
       )
       w.on('error', () => {})
@@ -940,7 +954,14 @@ task('encodeSplit', async (signal, report, edit, parts) => {
 })
 task('batchEncode', async (signal, report, files, options) => {
   if (!Array.isArray(files) || !files.length) throw Error('Drop at least one video to batch compress.')
-  const validFiles = files.filter((f) => typeof f === 'string' && f && fs.existsSync(f))
+  const validFiles = files.filter((f) => {
+    if (typeof f !== 'string' || !f) return false
+    try {
+      return fs.statSync(f).isFile()
+    } catch {
+      return false
+    }
+  })
   if (!validFiles.length) throw Error('None of the dropped videos could be found.')
   await clear()
   const dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'gullp-'))
@@ -948,89 +969,101 @@ task('batchEncode', async (signal, report, files, options) => {
   const ext = engine.extension(options.codec)
   const results = []
   const staged = new Map()
-  for (let i = 0; i < validFiles.length; i++) {
-    signal.throwIfAborted()
-    const file = validFiles[i]
-    const labelBase = path.basename(file)
-    try {
-      report(`Batch ${i + 1}/${validFiles.length}`, i / validFiles.length, labelBase)
-      const source = await engine.probe(file, signal)
-      const folder = path.join(dir, randomUUID())
-      await fsp.mkdir(folder)
-      const output = path.join(folder, safeOutputBase(file, '-gullp.' + ext))
-      const edit = {
-        start: 0,
-        end: source.duration,
-        cuts: [],
-        crop: { x: 0, y: 0, w: 1, h: 1 },
-        target: options.target || 10,
-        useMiB: !!options.useMiB,
-        mode: options.mode || 'size',
-        crf: options.crf,
-        rate: 0,
-        height: 0,
-        fps: 0,
-        audio: 0,
-        muted: false,
-        tracks: source.audio ? [0] : [],
-        trackVolumes: {},
-        denoise: false,
-        normalize: false,
-        speed: 1,
-        captions: false,
-        keepOriginal: options.keepOriginal !== false,
-        codec: options.codec || 'h264',
-        encoder: options.encoder || 'auto',
-        slow: !!options.slow,
-        notify: options.notify !== false,
-      }
-      const res = await engine.encode(
-        file,
-        source,
-        edit,
-        output,
-        null,
-        signal,
-        (lbl, val, detail) =>
-          report(
-            `Batch ${i + 1}/${validFiles.length} · ${lbl}`,
-            (i + val) / validFiles.length,
-            detail || labelBase
-          )
-      )
-      const id = randomUUID()
-      let thumb
-      if (ext !== 'gif') {
-        const image = path.join(folder, 'thumb.jpg')
-        thumb = await engine.thumbnail(output, res.duration, image).then(
-          () => url(image),
-          () => undefined
+  const usedNames = new Set()
+  try {
+    for (let i = 0; i < validFiles.length; i++) {
+      signal.throwIfAborted()
+      const file = validFiles[i]
+      const labelBase = path.basename(file)
+      try {
+        report(`Batch ${i + 1}/${validFiles.length}`, i / validFiles.length, labelBase)
+        const source = await engine.probe(file, signal)
+        const folder = path.join(dir, randomUUID())
+        await fsp.mkdir(folder)
+        const outName = uniqueOutputName(safeOutputBase(file, '-gullp'), ext, usedNames)
+        const output = path.join(folder, outName)
+        const tracks = source.audio
+          ? options.batchMixTracks && source.audioTracks?.length > 1
+            ? source.audioTracks.map((_, idx) => idx)
+            : [0]
+          : []
+        const edit = {
+          start: 0,
+          end: source.duration,
+          cuts: [],
+          crop: { x: 0, y: 0, w: 1, h: 1 },
+          target: options.target || 10,
+          useMiB: !!options.useMiB,
+          mode: options.mode || 'size',
+          crf: options.crf,
+          rate: 0,
+          height: 0,
+          fps: 0,
+          audio: 0,
+          muted: false,
+          tracks,
+          trackVolumes: {},
+          denoise: false,
+          normalize: false,
+          speed: 1,
+          captions: false,
+          keepOriginal: options.keepOriginal !== false,
+          codec: options.codec || 'h264',
+          encoder: options.encoder || 'auto',
+          slow: !!options.slow,
+          notify: options.notify !== false,
+        }
+        const res = await engine.encode(
+          file,
+          source,
+          edit,
+          output,
+          null,
+          signal,
+          (lbl, val, detail) =>
+            report(
+              `Batch ${i + 1}/${validFiles.length} · ${lbl}`,
+              (i + val) / validFiles.length,
+              detail || labelBase
+            )
         )
+        const id = randomUUID()
+        let thumb
+        if (ext !== 'gif') {
+          const image = path.join(folder, 'thumb.jpg')
+          thumb = await engine.thumbnail(output, res.duration, image).then(
+            () => url(image),
+            () => undefined
+          )
+        }
+        staged.set(id, {
+          file: output,
+          thumb: ext === 'gif' ? output : path.join(folder, 'thumb.jpg'),
+          name: outName,
+          ext,
+        })
+        results.push({
+          ...res,
+          id,
+          url: url(output),
+          name: outName,
+          sourceName: labelBase,
+          ext,
+          thumb: thumb || (ext === 'gif' ? url(output) : undefined),
+        })
+      } catch (e) {
+        if (signal.aborted) throw e
+        results.push({
+          sourceName: labelBase,
+          name: labelBase,
+          ext,
+          error: e?.message || 'Could not compress this file.',
+        })
       }
-      staged.set(id, {
-        file: output,
-        thumb: ext === 'gif' ? output : path.join(folder, 'thumb.jpg'),
-        name: path.basename(output),
-        ext,
-      })
-      results.push({
-        ...res,
-        id,
-        url: url(output),
-        name: path.basename(output),
-        sourceName: labelBase,
-        ext,
-        thumb: thumb || (ext === 'gif' ? url(output) : undefined),
-      })
-    } catch (e) {
-      if (signal.aborted) throw e
-      results.push({
-        sourceName: labelBase,
-        name: labelBase,
-        ext,
-        error: e?.message || 'Could not compress this file.',
-      })
     }
+  } catch (e) {
+    if (signal.aborted) await clear()
+    throw e
   }
   outputs.clear()
   for (const [id, item] of staged) outputs.set(id, item)
@@ -1111,25 +1144,38 @@ handler('saveAll', async () => {
   })
   const dir = result.filePaths[0]
   if (!dir) return
-  // The folder picker never asks for overwrite confirmation.
-  const destinations = items.map((item) => path.join(dir, item.name))
+  // The folder picker never asks for overwrite confirmation; deduplicate internal collisions too.
+  const used = new Set()
+  const destinations = items.map((item) => {
+    const ext = item.ext || path.extname(item.name).slice(1)
+    const base = path.parse(item.name).name
+    return path.join(dir, uniqueOutputName(base, ext, used))
+  })
   const conflict = destinations.find((dest) => fs.existsSync(dest))
   if (conflict) throw Error(path.basename(conflict) + ' already exists. Choose another folder.')
-  for (const [index, item] of items.entries()) {
-    await fsp.copyFile(item.file, destinations[index], fs.constants.COPYFILE_EXCL)
+  const created = []
+  try {
+    for (const [index, item] of items.entries()) {
+      await fsp.copyFile(item.file, destinations[index], fs.constants.COPYFILE_EXCL)
+      created.push(destinations[index])
+    }
+  } catch (e) {
+    await Promise.allSettled(created.map((dest) => fsp.rm(dest, { force: true })))
+    throw e
   }
   await writeConfig({ lastSaveDir: dir }).catch(() => {})
   return dir
 })
+const savedOrFinished = () => (saved && fs.existsSync(saved) ? saved : finished)
 handler('copy', async (id) => {
-  const item = (id && outputs.get(id)) || (finished ? { file: saved || finished } : null)
+  const item = (id && outputs.get(id)) || (finished ? { file: savedOrFinished() } : null)
   if (!item?.file || !fs.existsSync(item.file)) return false
   return copyFileToClipboard(item.file)
 })
 // Drag the finished file out of the window, for example into a Discord message.
 ipcMain.on('drag', (event, id) => {
   const item = id && outputs.get(id)
-  const file = item?.file || saved || finished
+  const file = item?.file || savedOrFinished()
   if (!trusted(event) || !file || !fs.existsSync(file)) return
   const thumb = item?.thumb || path.join(path.dirname(finished || file), 'thumb.jpg')
   let icon = fs.existsSync(thumb) ? nativeImage.createFromPath(thumb) : nativeImage.createEmpty()

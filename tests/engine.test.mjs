@@ -962,3 +962,59 @@ test('NVENC exports of heavy sources decode with CUDA', async (t) => {
   const found2 = await scan(input, s, undefined, ignore)
   assert.ok(Array.isArray(found2))
 })
+
+test('review regressions: webm proxy fallback, SAR-matched preview, and GIF MiB estimate', async (t) => {
+  // GIF estimate respects binary MiB vs decimal MB.
+  const gifMb = plan(base, { ...edit, end: 5, target: 10, codec: 'gif', useMiB: false })
+  const gifMiB = plan(base, { ...edit, end: 5, target: 10, codec: 'gif', useMiB: true })
+  assert.ok(gifMiB.estimate < gifMb.estimate, `expected ${gifMiB.estimate} < ${gifMb.estimate}`)
+
+  const file = await fixture(t)
+
+  // WebM proxy fallback transcodes to .mp4 instead of writing H.264/AAC into .webm.
+  const h264 = file('src.mp4')
+  generate(
+    '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=24:d=1.5',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:d=1.5',
+    '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac',
+    h264
+  )
+  const h264Src = await probe(h264)
+  const fallbackOut = await proxy(
+    h264,
+    { ...h264Src, canRemux: true, proxyExt: 'webm' },
+    file('playback.webm'),
+    undefined,
+    ignore
+  )
+  assert.ok(fallbackOut.endsWith('.mp4'), 'expected fallback proxy to switch to .mp4, got ' + fallbackOut)
+  assert.equal((await probe(fallbackOut)).codec, 'h264')
+  assert.equal(existsSync(file('playback.webm')), false, 'failed partial .webm should be removed')
+
+  // Anamorphic source (SAR != 1) produces a display-aspect-matched preview reference.
+  const anamorphic = file('sar.mp4')
+  generate(
+    '-f', 'lavfi', '-i', 'testsrc2=s=320x240:r=24:d=2,setsar=4/3',
+    '-c:v', 'libx264', '-preset', 'ultrafast',
+    anamorphic
+  )
+  const sarSrc = await probe(anamorphic)
+  assert.ok(sarSrc.sar > 1.3, 'expected SAR > 1.3, got ' + sarSrc.sar)
+  const prev = await encode(
+    anamorphic,
+    sarSrc,
+    { ...edit, end: 2, target: 0.5, sampleLength: 2, device: 'cpu' },
+    file('sar-prev.mp4'),
+    0,
+    undefined,
+    ignore
+  )
+  assert.ok(prev.beforeFile && existsSync(prev.beforeFile))
+  const beforeProbe = await probe(prev.beforeFile)
+  const outRatio = prev.width / prev.height
+  const beforeRatio = beforeProbe.width / beforeProbe.height
+  assert.ok(
+    Math.abs(outRatio - beforeRatio) < 0.05,
+    `expected before aspect ${beforeRatio.toFixed(3)} to match output aspect ${outRatio.toFixed(3)}`
+  )
+})

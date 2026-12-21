@@ -252,6 +252,7 @@ export async function proxy(file, source, output, signal, report, forceEncode = 
   const webmRemux = source.proxyExt === 'webm' && !forceEncode
   const remuxOut =
     webmRemux && output.toLowerCase().endsWith('.mp4') ? output.slice(0, -4) + '.webm' : output
+  const transcodeOut = output.toLowerCase().endsWith('.webm') ? output.slice(0, -5) + '.mp4' : output
   // Keep the source video bitstream for H.264/HEVC (and VP9/AV1 in WebM) in non-native containers.
   if (source.canRemux && !forceEncode) {
     const audioPlans = source.canCopyAudio
@@ -285,6 +286,7 @@ export async function proxy(file, source, output, signal, report, forceEncode = 
         if (signal?.aborted) throw error
       }
     }
+    if (remuxOut !== transcodeOut) await rm(remuxOut, { force: true }).catch(() => {})
   }
   const scaleFilter =
     "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2" +
@@ -314,12 +316,12 @@ export async function proxy(file, source, output, signal, report, forceEncode = 
           ...audioArgs,
           '-movflags',
           '+faststart',
-          output,
+          transcodeOut,
         ],
         signal,
         (t) => report('Preparing playback', t / source.duration)
       )
-      return output
+      return transcodeOut
     } catch (error) {
       if (signal?.aborted || i === encoders.length - 1) throw error
     }
@@ -685,10 +687,11 @@ export async function transcribeCues(file, source, request, modelPath, signal, r
 
 // Always build a frame-matched reference clip for previews so Compare stays locked to the exact
 // preview timeline across trims, cuts, speed changes, VFR sources, and differing decoders.
-function capBeforeSize(w, h, maxSide = 1920) {
-  const scale = Math.min(1, maxSide / Math.max(w, h))
-  const bw = Math.max(2, Math.floor((w * scale) / 2) * 2)
-  const bh = Math.max(2, Math.floor((h * scale) / 2) * 2)
+function capBeforeSize(w, h, maxSide = 1920, sar = 1) {
+  const dispW = w * (sar || 1)
+  const scale = Math.min(1, maxSide / Math.max(dispW, h))
+  const bw = Math.max(2, Math.round((dispW * scale) / 2) * 2)
+  const bh = Math.max(2, Math.round((h * scale) / 2) * 2)
   return { beforeWidth: bw, beforeHeight: bh }
 }
 
@@ -721,8 +724,7 @@ async function measureQuality(sourceFile, encodedFile, spans, p, source, signal,
       refConcat = `${refStreams.join('')}concat=n=${refStreams.length}:v=1:a=0[r0]`
     }
     const distIdx = layout.count
-    const refW = Math.max(2, Math.floor(Math.min(p.w, 1280) / 2) * 2)
-    const refH = Math.max(2, Math.floor((refW * p.h) / p.w / 2) * 2)
+    const { beforeWidth: refW, beforeHeight: refH } = capBeforeSize(p.w, p.h, 1280, source.sar)
     const nThreads = Math.max(1, Math.min(8, cores))
     const hdr = source.hdr ? toneMap : ''
     const extrasOps =
@@ -734,7 +736,7 @@ async function measureQuality(sourceFile, encodedFile, spans, p, source, signal,
         beforeWidth = p.outputW
         beforeHeight = p.outputH
       } else {
-        ;({ beforeWidth, beforeHeight } = capBeforeSize(p.w, p.h, 1920))
+        ;({ beforeWidth, beforeHeight } = capBeforeSize(p.w, p.h, 1920, source.sar))
       }
     }
     const buildGraph = (metric, emitBefore) => {
@@ -1112,7 +1114,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
                 beforeWidth = width
                 beforeHeight = height
               } else {
-                ;({ beforeWidth, beforeHeight } = capBeforeSize(p.w, p.h, 1920))
+                ;({ beforeWidth, beforeHeight } = capBeforeSize(p.w, p.h, 1920, source.sar))
               }
               const graph = [
                 ...bParts,
