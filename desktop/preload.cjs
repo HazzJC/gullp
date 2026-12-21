@@ -10,6 +10,8 @@ const api = {
   progress: (cb) => listen('progress', cb),
   onInbox: (cb) => listen('inbox-update', cb),
   onPlayback: (cb) => listen('playback', cb),
+  onDevices: (cb) => listen('devices', cb),
+  onHeadStart: (cb) => listen('head-start', cb),
   onOpenFile: (cb) => {
     const unsubscribe = listen('open-file', cb)
     ipcRenderer.send('open-ready')
@@ -28,6 +30,7 @@ for (const channel of [
   'highlights',
   'waveform',
   'encode',
+  'headStart',
   'encodeSplit',
   'batchEncode',
   'cancel',

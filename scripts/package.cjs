@@ -16,6 +16,9 @@ async function bundleFFmpeg(resources) {
   fs.cpSync(vendor, dest, { recursive: true, filter: (file) => path.basename(file) !== 'build.json' })
 }
 
+// The interface is in English. Chromium's other languages only add 48 MB.
+const languages = ['en-GB.pak', 'en-US.pak']
+
 const appFiles = ['desktop', 'dist', 'assets', 'package.json']
 
 // Unsigned and untested: a starting point for the Mac build. Run it on a Mac.
@@ -53,21 +56,23 @@ async function build() {
   fs.rmSync(output, { recursive: true, force: true })
   fs.cpSync(runtime, output, {
     recursive: true,
-    filter: (file) => !['electron.exe', 'default_app.asar'].includes(path.basename(file)),
+    filter: (file) =>
+      !['electron.exe', 'default_app.asar'].includes(path.basename(file)) &&
+      (path.basename(path.dirname(file)) !== 'locales' || languages.includes(path.basename(file))),
   })
   fs.mkdirSync(dest, { recursive: true })
   for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
   await bundleFFmpeg(path.join(output, 'resources'))
   const png = await sharp(
-    new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: 256 } })
-      .render()
-      .asPng()
+    new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: 256 } }).render().asPng()
   )
     .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
     .png()
     .toBuffer()
   fs.writeFileSync(path.join(dest, 'assets/icon.png'), png)
-  const ico = Data.IconFile.from(await pngToIco(png))
+  const icon = await pngToIco(png)
+  fs.writeFileSync('release/Gullp.ico', icon) // For the installer.
+  const ico = Data.IconFile.from(icon)
   const exe = NtExecutable.from(fs.readFileSync(require('electron')), { ignoreCert: true })
   const resources = NtExecutableResource.from(exe)
   const group = Resource.IconGroupEntry.fromEntries(resources.entries)[0]
@@ -78,7 +83,9 @@ async function build() {
     ico.icons.map((icon) => icon.data)
   )
   const info = Resource.VersionInfo.fromEntries(resources.entries)[0]
-  const [maj = 1, min = 0, pat = 0] = String(pkg.version || '1.0.0').split('.').map(Number)
+  const [maj = 1, min = 0, pat = 0] = String(pkg.version || '1.0.0')
+    .split('.')
+    .map(Number)
   info.setFileVersion(maj, min, pat, 0, 1033)
   info.setProductVersion(maj, min, pat, 0, 1033)
   info.setStringValues(

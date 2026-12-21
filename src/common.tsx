@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { CheckCircle2, X } from 'lucide-react'
+import { morph } from './motion'
 
 export function Modal({
   title,
@@ -16,20 +17,21 @@ export function Modal({
   useEffect(() => {
     ref.current?.showModal()
   }, [])
+  const leave = close && (() => morph('dialog', close))
   return (
     <dialog
       ref={ref}
       className={wide ? 'wide' : ''}
       onCancel={(e) => {
         e.preventDefault()
-        close?.()
+        leave?.()
       }}
       aria-label={title}
     >
       <div className="dialogTop">
         <h2>{title}</h2>
         {close && (
-          <button type="button" className="icon" title="Close" onClick={close}>
+          <button type="button" className="icon" title="Close" onClick={leave}>
             <X />
           </button>
         )}

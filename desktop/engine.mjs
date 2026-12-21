@@ -8,7 +8,7 @@ import {
   lengthOf,
   clamp,
   codecs,
-  pickDevice,
+  autoDevices,
   sliceSpans,
   unitBytes,
   groupSpans,
@@ -30,24 +30,22 @@ const input = [
   '-format_whitelist',
   'mov,matroska,webm,avi,mpeg,mpegts,asf,flv,ogg,dv,h264,hevc,mxf,rm,3gp,3g2,mj2,mp4,m4a,m4v,nut',
 ]
-const base = ['-hide_banner', '-nostdin', '-y', '-nostats', '-progress', 'pipe:1']
+const base = ['-hide_banner', '-nostdin', '-y', '-nostats', '-stats_period', '0.1', '-progress', 'pipe:1']
 const binaries = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
 const energyCache = new Map()
-let detected
-let detectedResult
+let detection
 
 // Point the engine at bundled binaries. Names alone fall back to the PATH.
 export function configure(paths) {
   Object.assign(binaries, paths)
-  detected = undefined
-  detectedResult = undefined
+  detection = undefined
 }
 
 export function clearEnergyCache() {
   energyCache.clear()
 }
 
-function run(binary, args, signal, progress, opts = {}) {
+function runProcess(binary, args, signal, progress, opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(binaries[binary] || binary, args.map(String), {
       signal,
@@ -55,6 +53,7 @@ function run(binary, args, signal, progress, opts = {}) {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     })
+    opts.pace?.add(child)
     let stdout = '',
       stdoutBuf = '',
       stderr = '',
@@ -107,6 +106,34 @@ function run(binary, args, signal, progress, opts = {}) {
   })
 }
 
+const run = runProcess
+
+// Work that starts before anyone asked for it runs below normal priority, so playback and editing
+// stay smooth. hurry() lifts it, including a process that is already running.
+export function pacer() {
+  const running = new Set()
+  let urgent = false
+  const set = (pid, priority) => {
+    try {
+      os.setPriority(pid, priority)
+    } catch {
+      // The process has already finished, or the system refuses. Speed is the only thing at stake.
+    }
+  }
+  return {
+    add(child) {
+      if (!child.pid || urgent) return
+      running.add(child.pid)
+      child.once('close', () => running.delete(child.pid))
+      set(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
+    },
+    hurry() {
+      urgent = true
+      for (const pid of running) set(pid, os.constants.priority.PRIORITY_NORMAL)
+    },
+  }
+}
+
 export async function version() {
   const { stdout } = await run('ffmpeg', ['-hide_banner', '-version'], AbortSignal.timeout(15000))
   const match = stdout.match(/ffmpeg version n?(\d+(?:\.\d+)*)/) || stdout.match(/ffmpeg version (\S+)/)
@@ -136,24 +163,51 @@ function works(encoder) {
 }
 // A listed encoder can still lack a driver or a capable GPU, so try a tiny encode with each.
 // Devices are tested side by side, but each device's codecs run in turn: Intel's runtime
-// can crash when many sessions start at once.
-export function detect() {
-  detected ??= (async () => {
-    const found = {}
-    const lanes = ['cpu', ...(hardwareFor[process.platform] || [])].map(async (device) => {
-      for (const [codec, info] of Object.entries(codecs)) {
-        if (codec === 'gif') continue
-        const encoder = info[device]
-        if (!encoder) continue
-        if ((await works(encoder)) || (device !== 'cpu' && (await works(encoder))))
-          (found[device] ??= []).push(codec)
-      }
-    })
-    await Promise.all(lanes)
-    detectedResult = found
-    return found
-  })()
-  return detected
+// can crash when many sessions start at once. A full check takes 10 seconds or more, so each answer
+// is available on its own: an export only waits for the encoders it might use.
+function startDetection() {
+  const found = {}
+  const answers = new Map()
+  const listeners = new Set()
+  const lanes = ['cpu', ...(hardwareFor[process.platform] || [])].map((device) => {
+    let previous = Promise.resolve()
+    for (const [codec, info] of Object.entries(codecs)) {
+      const encoder = info[device]
+      if (codec === 'gif' || !encoder) continue
+      previous = previous.then(async () => {
+        const ok = (await works(encoder)) || (device !== 'cpu' && (await works(encoder)))
+        if (ok) {
+          ;(found[device] ??= []).push(codec)
+          for (const listener of listeners) listener(structuredClone(found))
+        }
+        return ok
+      })
+      answers.set(device + ' ' + codec, previous)
+    }
+    return previous
+  })
+  return { found, answers, listeners, done: Promise.all(lanes).then(() => found) }
+}
+export function detect(onFound) {
+  detection ??= startDetection()
+  if (onFound) detection.listeners.add(onFound)
+  return detection.done
+}
+// Start from an earlier launch's results instead of testing every encoder again.
+export function remember(found) {
+  detection = { found, listeners: new Set(), done: Promise.resolve(found) }
+}
+async function supports(device, codec) {
+  detection ??= startDetection()
+  if (detection.answers) return (await detection.answers.get(device + ' ' + codec)) || false
+  return !!detection.found[device]?.includes(codec)
+}
+// The same choice as pickDevice(), waiting only for the encoders that could win.
+export async function chooseDevice(choice, codec) {
+  if (codec === 'gif') return 'cpu'
+  if (choice && choice !== 'auto') return (await supports(choice, codec)) ? choice : 'cpu'
+  for (const device of autoDevices) if (await supports(device, codec)) return device
+  return 'cpu'
 }
 
 function ratio(s, fallback) {
@@ -192,7 +246,12 @@ export async function probe(file, signal) {
     pixOk &&
     audios.every((a) => webmCopyAudio.includes(a.codec_name))
   const mp4Remux = ['h264', 'hevc'].includes(v.codec_name) && pixOk
-  const bytes = Number(format.size) || (await stat(file).then((s) => s.size, () => 0))
+  const bytes =
+    Number(format.size) ||
+    (await stat(file).then(
+      (s) => s.size,
+      () => 0
+    ))
   return {
     name: path.basename(file),
     bytes,
@@ -250,8 +309,7 @@ function proxyVideoOptions(encoder) {
 }
 export async function proxy(file, source, output, signal, report, forceEncode = false) {
   const webmRemux = source.proxyExt === 'webm' && !forceEncode
-  const remuxOut =
-    webmRemux && output.toLowerCase().endsWith('.mp4') ? output.slice(0, -4) + '.webm' : output
+  const remuxOut = webmRemux && output.toLowerCase().endsWith('.mp4') ? output.slice(0, -4) + '.webm' : output
   const transcodeOut = output.toLowerCase().endsWith('.webm') ? output.slice(0, -5) + '.mp4' : output
   // Keep the source video bitstream for H.264/HEVC (and VP9/AV1 in WebM) in non-native containers.
   if (source.canRemux && !forceEncode) {
@@ -291,7 +349,7 @@ export async function proxy(file, source, output, signal, report, forceEncode = 
   const scaleFilter =
     "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2" +
     (source.hdr ? ',' + toneMap.slice(0, -1) : '')
-  const gpuDevice = detectedResult ? pickDevice('auto', 'h264', detectedResult) : 'cpu'
+  const gpuDevice = await chooseDevice('auto', 'h264')
   const encoders = gpuDevice !== 'cpu' ? [codecs.h264[gpuDevice], 'libx264'] : ['libx264']
   const audioArgs = source.canCopyAudio && !forceEncode && !webmRemux ? copyAllAudio : encodeAllAudio(false)
   for (let i = 0; i < encoders.length; i++) {
@@ -359,8 +417,7 @@ export async function thumbnail(file, duration, output) {
 }
 
 // Escape a filesystem path for use inside a single-quoted FFmpeg filter argument.
-export const filterPath = (file) =>
-  file.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\\\''")
+export const filterPath = (file) => file.replace(/\\/g, '/').replace(/:/g, '\\:').replace(/'/g, "'\\\\\\''")
 
 function trackVolume(edit, track) {
   const pct = edit?.trackVolumes?.[track]
@@ -377,13 +434,17 @@ function fadeValues(edit, duration) {
 
 const cores = Math.max(1, os.availableParallelism?.() ?? os.cpus().length)
 
-// Software decoding of 1440p+ HEVC, AV1 or VP9 (or any 4K video) can hold back a GPU encoder.
-// Only CUDA is used: measured on 1440p HEVC, it made NVENC exports about 25% faster, while D3D11VA
-// copied frames back more slowly than the CPU decoded them.
-function gpuDecoder(source, device) {
+// Software decoding holds back a GPU encoder, most of all for 1440p+ HEVC, AV1 or VP9 and any 4K
+// video. Only CUDA is used: D3D11VA copied frames back more slowly than the CPU decoded them.
+// Below that size the gain only pays for CUDA's start-up time once a clip runs for a few seconds, and
+// several exports at once share one GPU decoder, so those keep decoding on the CPU.
+function gpuDecoder(source, device, seconds = 0, shared = false) {
+  if (device !== 'nvidia') return null
   const pixels = source.width * source.height
   const heavy = ['hevc', 'av1', 'vp9'].includes(source.codec) ? pixels >= 2560 * 1440 : pixels >= 3840 * 2000
-  return heavy && device === 'nvidia' ? 'cuda' : null
+  const worthIt =
+    !shared && seconds >= 6 && pixels >= 1280 * 720 && ['h264', 'hevc', 'av1', 'vp9'].includes(source.codec)
+  return heavy || worthIt ? 'cuda' : null
 }
 
 // One input per group of nearby spans. Each input seeks to its group, and the spans inside a group
@@ -407,7 +468,14 @@ function layoutSpans(file, spans, hwaccel = null) {
   const segments = []
   groups.forEach((g, gi) =>
     g.spans.forEach(([a, b], index) =>
-      segments.push({ input: gi, index, count: g.spans.length, start: a - g.start, end: b - g.start, length: b - a })
+      segments.push({
+        input: gi,
+        index,
+        count: g.spans.length,
+        start: a - g.start,
+        end: b - g.start,
+        length: b - a,
+      })
     )
   )
   return { inputs, segments, count: groups.length }
@@ -499,7 +567,8 @@ function audioFilterChain(edit, p, mixed, perTrackDenoise, loudnormStats, durati
   }
   const { fadeIn, fadeOut } = fadeValues(edit, duration)
   if (fadeIn > 0.01) ops.push(`afade=t=in:st=0:d=${fadeIn.toFixed(3)}`)
-  if (fadeOut > 0.01) ops.push(`afade=t=out:st=${Math.max(0, duration - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`)
+  if (fadeOut > 0.01)
+    ops.push(`afade=t=out:st=${Math.max(0, duration - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`)
   return ops
 }
 
@@ -544,7 +613,20 @@ async function measureLoudness(layout, p, edit, targetCh, signal) {
     const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000)
     const { stderr } = await run(
       'ffmpeg',
-      [...base, ...inputs, '-vn', '-sn', '-dn', '-filter_complex', parts.join(';'), '-map', '[audio]', '-f', 'null', '-'],
+      [
+        ...base,
+        ...inputs,
+        '-vn',
+        '-sn',
+        '-dn',
+        '-filter_complex',
+        parts.join(';'),
+        '-map',
+        '[audio]',
+        '-f',
+        'null',
+        '-',
+      ],
       sig
     )
     const jsonMatch = stderr.match(/\{\s*"input_i"[\s\S]*?\}/)
@@ -656,9 +738,27 @@ async function transcribe(layout, p, edit, modelPath, srtPath, signal, report, m
     try {
       await run(
         'ffmpeg',
-        [...base, ...inputs, '-vn', '-sn', '-dn', '-filter_complex', graph, '-map', '[out]', '-f', 'null', '-'],
+        [
+          ...base,
+          ...inputs,
+          '-vn',
+          '-sn',
+          '-dn',
+          '-filter_complex',
+          graph,
+          '-map',
+          '[out]',
+          '-f',
+          'null',
+          '-',
+        ],
         signal,
-        (t) => report('Transcribing speech', clamp(t / Math.max(0.1, rawSeconds), 0, 1), `${label} · ${useGpu ? 'GPU' : 'local'}`),
+        (t) =>
+          report(
+            'Transcribing speech',
+            clamp(t / Math.max(0.1, rawSeconds), 0, 1),
+            `${label} · ${useGpu ? 'GPU' : 'local'}`
+          ),
         { cwd: dir }
       )
       const text = await readFile(srtPath, 'utf8').catch(() => '')
@@ -865,7 +965,8 @@ async function measureQuality(sourceFile, encodedFile, spans, p, source, signal,
 
 function isHardwareEncoderError(error) {
   const msg = String(error?.message || '')
-  if (/no such file|permission denied|no space|invalid data|moov atom|check the range/i.test(msg)) return false
+  if (/no such file|permission denied|no space|invalid data|moov atom|check the range/i.test(msg))
+    return false
   return /nvenc|amf|qsv|videotoolbox|_mf|hardware|device|encoder|session|width|height|dimension|minimum|maximum|unsupported|initializing|open_codec|cqp|b_ref_mode|temporal|look_ahead|extbrc|capability|driver/i.test(
     msg
   )
@@ -886,23 +987,67 @@ export function cpuPresets(workload, slow) {
 // Rate control per encoder family. CPU encoders run two passes in size mode. Hardware encoders run one.
 function videoOptions(encoder, rate, slow, opts = {}) {
   const k = (n) => Math.round(rate * n) + 'k'
-  const { pass = 0, outputW = 1280, qualityMode = false, crf = 23, basicGpu = false, workload = Infinity } = opts
+  const {
+    pass = 0,
+    outputW = 1280,
+    qualityMode = false,
+    crf = 23,
+    basicGpu = false,
+    workload = Infinity,
+  } = opts
   const vp9Tiles = outputW >= 1024 ? 2 : outputW >= 512 ? 1 : 0
   const preset = cpuPresets(workload, slow)
   // Lookahead improves bit allocation on Intel. Older drivers may refuse it, which retries without.
-  const qsvTuning = basicGpu || !/^(h264|hevc)_qsv$/.test(encoder) ? [] : ['-extbrc', 1, '-look_ahead_depth', 20]
+  const qsvTuning =
+    basicGpu || !/^(h264|hevc)_qsv$/.test(encoder) ? [] : ['-extbrc', 1, '-look_ahead_depth', 20]
   if (qualityMode) {
     if (encoder === 'libx264') return ['-crf', crf, '-preset', preset.x264]
     if (encoder === 'libx265') return ['-crf', crf, '-preset', preset.x265, '-x265-params', 'log-level=error']
     if (encoder === 'libsvtav1') return ['-crf', crf, '-preset', preset.svt, '-svtav1-params', 'tune=0']
     if (encoder === 'libvpx-vp9')
-      return ['-crf', crf, '-b:v', 0, '-deadline', 'good', '-cpu-used', preset.vp9, '-row-mt', 1, '-tile-columns', vp9Tiles]
+      return [
+        '-crf',
+        crf,
+        '-b:v',
+        0,
+        '-deadline',
+        'good',
+        '-cpu-used',
+        preset.vp9,
+        '-row-mt',
+        1,
+        '-tile-columns',
+        vp9Tiles,
+      ]
     if (encoder.endsWith('_nvenc'))
-      return ['-preset', slow ? 'p7' : 'p5', '-tune', 'hq', '-rc', 'vbr', '-cq', crf, '-b:v', 0, '-spatial-aq', 1]
+      return [
+        '-preset',
+        slow ? 'p7' : 'p4',
+        '-tune',
+        'hq',
+        '-rc',
+        'vbr',
+        '-cq',
+        crf,
+        '-b:v',
+        0,
+        '-spatial-aq',
+        1,
+      ]
     if (encoder.endsWith('_qsv')) return ['-preset', slow ? 'veryslow' : 'medium', '-global_quality', crf]
-    if (encoder.endsWith('_amf')) return ['-quality', slow ? 'quality' : 'balanced', '-rc', 'cqp', '-qp_i', crf, '-qp_p', crf]
-    if (encoder.endsWith('_videotoolbox')) return ['-q:v', Math.round(clamp(100 - crf * 1.6, 20, 90)), '-realtime', 0]
-    if (encoder.endsWith('_mf')) return ['-rate_control', 'quality', '-quality', Math.round(clamp(100 - crf * 1.8, 25, 95)), '-hw_encoding', 1]
+    if (encoder.endsWith('_amf'))
+      return ['-quality', slow ? 'quality' : 'balanced', '-rc', 'cqp', '-qp_i', crf, '-qp_p', crf]
+    if (encoder.endsWith('_videotoolbox'))
+      return ['-q:v', Math.round(clamp(100 - crf * 1.6, 20, 90)), '-realtime', 0]
+    if (encoder.endsWith('_mf'))
+      return [
+        '-rate_control',
+        'quality',
+        '-quality',
+        Math.round(clamp(100 - crf * 1.8, 25, 95)),
+        '-hw_encoding',
+        1,
+      ]
     return []
   }
   if (encoder === 'libx264') return ['-preset', preset.x264]
@@ -920,15 +1065,17 @@ function videoOptions(encoder, rate, slow, opts = {}) {
       vp9Tiles,
     ]
   if (encoder.endsWith('_nvenc')) {
+    // p4 with a quarter-resolution first pass scores within 0.3 VMAF of p5 with a full one, and
+    // encodes 1080p about 1.6x as fast.
     const baseOpts = [
       '-preset',
-      slow ? 'p7' : 'p5',
+      slow ? 'p7' : 'p4',
       '-tune',
       'hq',
       '-rc',
       'vbr',
       '-multipass',
-      'fullres',
+      slow ? 'fullres' : 'qres',
       '-maxrate',
       k(1.5),
       '-bufsize',
@@ -960,14 +1107,13 @@ export async function encode(file, source, request, output, previewAt, signal, r
   const codec = codecs[request.codec] ? request.codec : 'h264'
   const info = codecs[codec]
   const isGif = codec === 'gif'
+  const run = (binary, args, signal, progress, opts) =>
+    runProcess(binary, args, signal, progress, { ...opts, pace: options.pace })
   // The editor may ask before hardware detection finishes. Then the engine waits and applies the user's choice.
-  const available = isGif ? { cpu: ['gif'] } : await detect()
-  const usable = (d) => !!d && !!available[d]?.includes(codec)
-  let device = isGif
-    ? 'cpu'
-    : usable(request.device)
+  let device =
+    !isGif && request.device && (await supports(request.device, codec))
       ? request.device
-      : pickDevice(request.encoder, codec, available)
+      : await chooseDevice(request.encoder, codec)
   let edit = { ...request, device, codec }
   let whole = plan(source, edit)
   const part = options.part
@@ -1002,7 +1148,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
   const audioLayout = layoutSpans(file, spans)
   // NVENC exports of heavy sources also decode on the GPU, falling back to software on any error.
   // Previews decode on the CPU so the preview and its before.mp4 reference decode identically.
-  let hwdec = isGif || preview ? null : gpuDecoder(source, device)
+  let hwdec = isGif || preview ? null : gpuDecoder(source, device, lengthOf(spans), options.shared)
   let layout = hwdec ? layoutSpans(file, spans, hwdec) : audioLayout
   // Choose CPU presets from the whole export, so a preview matches the final encode.
   const workload = (p.outputW * p.outputH * p.frameRate * p.duration) / 1e6
@@ -1199,9 +1345,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
           : Math.min(p.maxChannels || 2, 2)
       : 0
     const loudnormStats =
-      p.sound && edit.normalize
-        ? await measureLoudness(audioLayout, p, edit, targetCh, signal)
-        : null
+      p.sound && edit.normalize ? await measureLoudness(audioLayout, p, edit, targetCh, signal) : null
     const encodeArgs = (encoder, rate, pass, sound, vOpts, target) => [
       ...base,
       ...layout.inputs,
@@ -1232,8 +1376,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
     let hasPass1 = false
     for (let attempt = 0; attempt < 3; attempt++) {
       const encoder = info[device]
-      const passes =
-        qualityMode || device !== 'cpu' ? [0] : hasPass1 && attempt > 0 ? [2] : [1, 2]
+      const passes = qualityMode || device !== 'cpu' ? [0] : hasPass1 && attempt > 0 ? [2] : [1, 2]
       try {
         for (const pass of passes) {
           const sound = p.sound
@@ -1291,7 +1434,12 @@ export async function encode(file, source, request, output, previewAt, signal, r
           continue
         }
         // Retry NVENC and Quick Sync once without optional tuning flags before falling back to CPU.
-        if (device !== 'cpu' && /_(nvenc|qsv)$/.test(info[device]) && !basicGpu && isHardwareEncoderError(error)) {
+        if (
+          device !== 'cpu' &&
+          /_(nvenc|qsv)$/.test(info[device]) &&
+          !basicGpu &&
+          isHardwareEncoderError(error)
+        ) {
           basicGpu = true
           attempt--
           continue
@@ -1323,13 +1471,22 @@ export async function encode(file, source, request, output, previewAt, signal, r
         const soundBytes = (p.sound || 0) * seconds * 125
         const videoBytes = size - soundBytes
         const actualKbps = (videoBytes * 8) / Math.max(0.1, seconds) / 1000
-        const boosted = Math.floor(Math.min(rate * 1.6, (rate * (limit * 0.95 - soundBytes)) / Math.max(1, videoBytes)))
+        const boosted = Math.floor(
+          Math.min(rate * 1.6, (rate * (limit * 0.95 - soundBytes)) / Math.max(1, videoBytes))
+        )
         if (videoBytes > 0 && actualKbps < p.rateCap * 0.9 && boosted > rate * 1.05) {
           const spare = path.join(logs, 'spare.' + info.ext)
           try {
-            const vOpts = videoOptions(info[device], boosted, edit.slow, { outputW: p.outputW, basicGpu, workload })
-            await run('ffmpeg', encodeArgs(info[device], boosted, 0, p.sound, vOpts, spare), signal, (t) =>
-              report('Using the spare space', clamp(t / Math.max(0.1, seconds), 0, 1), 'GPU encoding'),
+            const vOpts = videoOptions(info[device], boosted, edit.slow, {
+              outputW: p.outputW,
+              basicGpu,
+              workload,
+            })
+            await run(
+              'ffmpeg',
+              encodeArgs(info[device], boosted, 0, p.sound, vOpts, spare),
+              signal,
+              (t) => report('Using the spare space', clamp(t / Math.max(0.1, seconds), 0, 1), 'GPU encoding'),
               { cwd: logs }
             )
             const spareSize = (await stat(spare)).size
@@ -1494,31 +1651,25 @@ export async function scan(file, source, signal, report, trackOrTracks = 0) {
   ]
   let results, open
   // Heavy sources decode with CUDA when an NVIDIA GPU is present, otherwise in software.
-  const gpu = gpuDecoder(source, detectedResult?.nvidia ? 'nvidia' : 'cpu')
+  const gpu = gpuDecoder(source, detection?.found.nvidia ? 'nvidia' : 'cpu')
   for (const hwdec of gpu ? [gpu, null] : [null]) {
     results = []
     open = { freeze: undefined, silence: undefined }
     try {
-      await run(
-        'ffmpeg',
-        args(hwdec),
-        signal,
-        (t) => report('Looking for downtime', t / source.duration),
-        {
-          onStderrLine: (line) => {
-            for (const kind of ['freeze', 'silence']) {
-              const match = line.match(new RegExp(kind + '_(start|end): ([0-9.]+)'))
-              if (!match) continue
-              const [, edge, value] = match
-              if (edge === 'start') open[kind] = +value
-              else if (open[kind] != null) {
-                results.push({ start: open[kind], end: +value, kind })
-                open[kind] = undefined
-              }
+      await run('ffmpeg', args(hwdec), signal, (t) => report('Looking for downtime', t / source.duration), {
+        onStderrLine: (line) => {
+          for (const kind of ['freeze', 'silence']) {
+            const match = line.match(new RegExp(kind + '_(start|end): ([0-9.]+)'))
+            if (!match) continue
+            const [, edge, value] = match
+            if (edge === 'start') open[kind] = +value
+            else if (open[kind] != null) {
+              results.push({ start: open[kind], end: +value, kind })
+              open[kind] = undefined
             }
-          },
-        }
-      )
+          }
+        },
+      })
       break
     } catch (error) {
       if (signal?.aborted || !hwdec) throw error
@@ -1539,7 +1690,7 @@ async function audioEnergy(file, source, trackOrTracks, signal) {
   if (energyCache.has(cacheKey)) return energyCache.get(cacheKey)
 
   const rmsWindow = 4000 // 0.5s @ 8 kHz
-  const peakWindow = Math.max(1, Math.floor((Math.max(1, Math.round(source.duration * 8000))) / 2000))
+  const peakWindow = Math.max(1, Math.floor(Math.max(1, Math.round(source.duration * 8000)) / 2000))
   const audioArgs =
     tracks.length === 1
       ? ['-map', `0:a:${tracks[0]}`]

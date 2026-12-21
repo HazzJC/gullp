@@ -33,6 +33,7 @@ import { HomeCrew, Processing, Worker } from './Crew'
 import { Confirm, Modal, Targets, Toast, type Notice } from './common'
 import { Editor, type EditorState } from './Editor'
 import './theme.css'
+import { morph, Splash, type SplashPoint } from './motion'
 import {
   ago,
   formatError,
@@ -65,6 +66,7 @@ function readPrefs(): Prefs {
     prefs.whisperGpu = !!prefs.whisperGpu
     prefs.keepOriginal = prefs.keepOriginal !== false
     prefs.batchMixTracks = !!prefs.batchMixTracks
+    prefs.headStart = prefs.headStart !== false
     return prefs
   } catch {
     return defaultPrefs
@@ -78,6 +80,20 @@ function readSize(fallback?: number): number {
   } catch {
     return 10
   }
+}
+// Quick jobs finish before a dialog would be readable, so only show one when there's a real wait.
+function Busy(busy: { label: string; value: number; detail?: string }) {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), 240)
+    return () => clearTimeout(timer)
+  }, [])
+  if (!shown) return null
+  return (
+    <Modal title={busy.label}>
+      <Processing {...busy} cancel={() => api.cancel()} />
+    </Modal>
+  )
 }
 type Pending = { kind: 'close'; target: number } | { kind: 'replace'; file: string }
 function App({
@@ -99,6 +115,10 @@ function App({
   }
   const [prefs, setPrefs] = useState<Prefs>(readPrefs)
   const [status, setStatus] = useState<Status>()
+  const [splash, setSplash] = useState<SplashPoint>()
+  // The first launch tests every encoder. Show the graphics card as soon as it answers.
+  const [early, setEarly] = useState<Status['devices']>()
+  useEffect(() => api.onDevices(setEarly), [])
   const [source, setSource] = useState<Source>()
   const [size, setSizeState] = useState(() => readSize(target))
   const [inbox, setInbox] = useState<InboxClip[]>([])
@@ -219,12 +239,15 @@ function App({
   const newClips = inbox.filter((c) => c.mtime > dismissedClip)
   async function load(file?: string) {
     const result = await work('Checking your video', () => api.load(file))
-    if (result) setSource(result)
+    if (result) morph('scene', () => setSource(result))
   }
   // Opening a new file replaces the editor, so confirm first when there's work to lose.
   function open(file: string) {
     if (busy) {
-      setNotice({ id: performance.now(), message: 'Finish or cancel the current job before opening another video.' })
+      setNotice({
+        id: performance.now(),
+        message: 'Finish or cancel the current job before opening another video.',
+      })
       return
     }
     if (source && editor.current.dirty) return setPending({ kind: 'replace', file })
@@ -257,8 +280,10 @@ function App({
     if (file) open(file)
   }
   function close(target: number) {
-    setSource(undefined)
-    setSize(target || 10)
+    morph('scene', () => {
+      setSource(undefined)
+      setSize(target || 10)
+    })
     void api.reset()
   }
   useEffect(() => {
@@ -273,7 +298,7 @@ function App({
   })
   const ready = status?.ready !== false
   const accepting = () => ready && !busy && !dialog && !error && !document.querySelector('dialog[open]')
-  const device = pickDevice(prefs.encoder, prefs.codec, status?.devices) as Device
+  const device = pickDevice(prefs.encoder, prefs.codec, status?.devices ?? early) as Device
   const order = Object.keys(devices)
   const found = (Object.entries(status?.devices || {}) as [Device, Codec[]][])
     .filter(([d]) => d !== 'cpu')
@@ -298,6 +323,7 @@ function App({
           .map((f) => api.filePath(f))
           .filter(Boolean)
         if (!paths.length) return
+        setSplash({ id: performance.now(), x: e.clientX, y: e.clientY })
         if (paths.length === 1) {
           open(paths[0])
         } else if (!source) {
@@ -369,6 +395,8 @@ function App({
             prefs={prefs}
             setPrefs={setPrefs}
             status={status}
+            busy={!!busy}
+            likely={device === 'cpu' ? undefined : device}
             captionModel={captionModel}
             downloadCaptionModel={downloadSpeechModel}
             playback={playback && playback.id === source.id ? playback : undefined}
@@ -500,7 +528,7 @@ function App({
               {prefs.codec === 'gif'
                 ? 'GIF'
                 : codecs[prefs.codec].ext.toUpperCase() + ' · ' + codecs[prefs.codec].label}{' '}
-              · {status?.devices ? devices[device] : 'Checking hardware…'}
+              · {status?.devices || device !== 'cpu' ? devices[device] : 'Checking hardware…'}
             </span>
           </footer>
         </main>
@@ -539,7 +567,7 @@ function App({
               </div>
             ))}
           </div>
-          <button className="primary block" onClick={() => setDialog('')}>
+          <button className="primary block" onClick={() => morph('dialog', () => setDialog(''))}>
             Got it <ChevronRight />
           </button>
         </Modal>
@@ -640,6 +668,18 @@ function App({
             A clip under the target with no crop, cuts or effects is copied untouched: instant, full quality.
           </p>
           <label className="row checkRow">
+            <span>Head start</span>
+            <input
+              type="checkbox"
+              checked={prefs.headStart}
+              onChange={(e) => setPrefs({ ...prefs, headStart: e.target.checked })}
+            />
+          </label>
+          <p className="note">
+            Starts compressing quietly while you look over your settings, so the export is often ready when
+            you ask. Off while on battery power.
+          </p>
+          <label className="row checkRow">
             <span>Mix all audio tracks in batch mode</span>
             <input
               type="checkbox"
@@ -676,7 +716,9 @@ function App({
             <div className="captionModelsTitle">Recordings inbox folders</div>
             <div className="inboxFoldersList">
               {inboxDirs.length === 0 ? (
-                <small className="inlineStatus">Watching default Videos / OBS / ShadowPlay / Medal folders.</small>
+                <small className="inlineStatus">
+                  Watching default Videos / OBS / ShadowPlay / Medal folders.
+                </small>
               ) : (
                 inboxDirs.map((dir) => (
                   <div className="row inboxFolderRow" key={dir}>
@@ -690,7 +732,10 @@ function App({
                           .removeInboxDir(dir)
                           .then((next) => {
                             setInboxDirs(next)
-                            void api.inbox().then(setInbox).catch(() => {})
+                            void api
+                              .inbox()
+                              .then(setInbox)
+                              .catch(() => {})
                           })
                           .catch((e) => setError(formatError(e, 'Could not remove folder.')))
                       }
@@ -708,7 +753,10 @@ function App({
                     .pickInboxDir()
                     .then((next) => {
                       setInboxDirs(next)
-                      void api.inbox().then(setInbox).catch(() => {})
+                      void api
+                        .inbox()
+                        .then(setInbox)
+                        .catch(() => {})
                     })
                     .catch((e) => setError(formatError(e, 'Could not add folder.')))
                 }
@@ -759,10 +807,7 @@ function App({
                       Remove
                     </button>
                   ) : (
-                    <button
-                      className="secondary smallBtn"
-                      onClick={() => void downloadSpeechModel(id)}
-                    >
+                    <button className="secondary smallBtn" onClick={() => void downloadSpeechModel(id)}>
                       Download
                     </button>
                   )}
@@ -778,7 +823,9 @@ function App({
               />
             </label>
           </div>
-          <p className="note">Runs locally to burn captions into videos. Base is more accurate for game voice chat.</p>
+          <p className="note">
+            Runs locally to burn captions into videos. Base is more accurate for game voice chat.
+          </p>
           <button className="secondary block" onClick={() => setPrefs(defaultPrefs)}>
             Restore defaults
           </button>
@@ -824,6 +871,9 @@ function App({
                       <span>
                         <strong>{item.name}</strong>
                         <small>
+                          {item.sourceBytes && item.bytes && item.bytes < item.sourceBytes * 0.98
+                            ? mb(item.sourceBytes, prefs.useMiB) + ' → '
+                            : ''}
                           {item.bytes != null ? mb(item.bytes, prefs.useMiB) : ''}
                           {item.duration != null ? ` · ${time(item.duration, true)}` : ''}
                         </small>
@@ -853,7 +903,10 @@ function App({
                           .then((ok) => {
                             if (ok) {
                               setBatchCopiedId(item.id || '')
-                              setNotice({ id: performance.now(), message: 'Copied! Paste into Discord with Ctrl+V' })
+                              setNotice({
+                                id: performance.now(),
+                                message: 'Copied! Paste into Discord with Ctrl+V',
+                              })
                             } else {
                               setNotice({
                                 id: performance.now(),
@@ -913,11 +966,8 @@ function App({
           }}
         />
       )}
-      {busy && (
-        <Modal title={busy.label}>
-          <Processing {...busy} cancel={() => api.cancel()} />
-        </Modal>
-      )}
+      {busy && <Busy {...busy} />}
+      {splash && <Splash key={splash.id} {...splash} done={() => setSplash(undefined)} />}
       {error && (
         <Modal title="We hit a snag" close={() => setError('')}>
           <p className="error">{error}</p>

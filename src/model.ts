@@ -34,6 +34,7 @@ export type Prefs = {
   whisperGpu: boolean
   keepOriginal: boolean
   batchMixTracks: boolean
+  headStart: boolean
 }
 export type CaptionModelId = 'tiny' | 'base'
 export type CaptionSize = 'small' | 'medium' | 'large'
@@ -112,6 +113,8 @@ export type Result = {
   device: Device
   fallback: boolean
   copied?: boolean
+  // Milliseconds spent making the export, including any head start.
+  elapsed?: number
   name: string
   ext: string
   thumb?: string
@@ -126,6 +129,7 @@ export type BatchResult = {
   url?: string
   name: string
   sourceName: string
+  sourceBytes?: number
   ext: string
   bytes?: number
   duration?: number
@@ -150,6 +154,7 @@ export const defaultPrefs: Prefs = {
   whisperGpu: false,
   keepOriginal: true,
   batchMixTracks: false,
+  headStart: true,
 }
 export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
   start: 0,
@@ -238,6 +243,9 @@ declare global {
       onPlayback: (
         fn: (id: string, state: 'progress' | 'ready' | 'error', value: number | string) => void
       ) => () => void
+      onDevices: (fn: (found: Partial<Record<Device, Codec[]>>) => void) => () => void
+      onHeadStart: (fn: (token: string, value?: number) => void) => () => void
+      headStart: (edit: Edit | null, token?: string) => Promise<unknown>
       onOpenFile: (fn: (file: string) => void) => () => void
       reset: () => Promise<void>
       cancel: () => Promise<void>

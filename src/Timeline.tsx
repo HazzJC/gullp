@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import { ZoomIn, ZoomOut } from 'lucide-react'
 import { clamp } from '../desktop/plan.mjs'
 import { time, type Edit, type Source, type Crop } from './model'
@@ -212,6 +212,7 @@ export function Timeline({
   snip,
   reset,
   restoreCut,
+  playhead,
 }: {
   source: Source
   edit: Edit
@@ -223,6 +224,8 @@ export function Timeline({
   restoreCut?: (index: number) => void
   mark?: number
   snip?: { id: number; from: number; to: number }
+  // The editor moves the playhead itself during playback, once per frame.
+  playhead?: RefObject<HTMLElement | null>
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -400,7 +403,7 @@ export function Timeline({
               onPointerDown={(e) => drag(e, 'end')}
             />
           </div>
-          <i className="head" style={{ left: pct(at) }} />
+          <i className="head" ref={playhead} style={{ left: pct(at) }} />
           {mark != null && (
             <div
               className="markRange"

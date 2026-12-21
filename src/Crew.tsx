@@ -1,5 +1,6 @@
 import { memo, type CSSProperties } from 'react'
 import { Music, Music2, Play } from 'lucide-react'
+import { useGlide, Confetti } from './motion'
 import './crew.css'
 import './workshop.css'
 
@@ -350,7 +351,12 @@ export const Workshop = memo(function Workshop({
 })
 
 export function Success({ saved }: { saved: boolean }) {
-  return <Workshop success job={saved ? 'deliver' : 'cheer'} />
+  return (
+    <>
+      <Workshop success job={saved ? 'deliver' : 'cheer'} />
+      {!saved && <Confetti />}
+    </>
+  )
 }
 
 function processingJob(label: string): Task {
@@ -373,14 +379,24 @@ export function Processing({
   detail?: string
   cancel: () => void
 }) {
+  const { bar, percent, left } = useGlide(value)
   return (
     <div className="progress">
       <Workshop job={processingJob(label)} />
       <div className="progressRow">
         <span>{detail || 'Working locally'}</span>
-        <strong>{Math.round(value * 100)}%</strong>
+        <strong ref={percent} className="count" />
       </div>
-      <progress aria-label={label} max={1} value={value} />
+      <div className="flight" ref={bar}>
+        <div className="flightTrack">
+          <div className="flightWater" />
+        </div>
+        <div className="flightGull">
+          <Worker job="fly" />
+        </div>
+        <progress aria-label={label} max={1} value={value} />
+      </div>
+      <small className="timeLeft" ref={left} />
       <button className="secondary" onClick={cancel}>
         Cancel
       </button>

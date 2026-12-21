@@ -1,6 +1,6 @@
 {
   "name": "gullp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Local video compression for Discord",
   "main": "desktop/main.cjs",
@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "test": "node --test tests/engine.test.mjs",
     "package": "npm run build && node scripts/package.cjs",
+    "installer": "npm run package && node scripts/installer.mjs",
     "test:ui": "npm run build && node tests/desktop.cjs",
     "ffmpeg": "node scripts/ffmpeg.mjs",
     "capture": "npm run build && node scripts/capture.cjs"

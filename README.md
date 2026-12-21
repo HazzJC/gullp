@@ -46,13 +46,13 @@
   <tr>
     <td width="50%" valign="top">
       <h3>Windows (x64)</h3>
-      <p>Portable zip with FFmpeg 9.1 bundled inside. No installer or extra setup needed.</p>
+      <p>One-click installer with FFmpeg 9.1 bundled inside. Installs for your account only, so no admin prompt. A portable zip is there too.</p>
       <p>
         <a href="https://github.com/HazzJC/gullp/releases/latest">
-          <img src="https://img.shields.io/badge/Download_Latest_Zip-007d82?style=for-the-badge" alt="Download Latest Zip" />
+          <img src="https://img.shields.io/badge/Download_Latest-007d82?style=for-the-badge" alt="Download the latest version" />
         </a>
       </p>
-      <p><sub>Extract the zip and run <code>Gullp.exe</code> (keep the rest of the folder beside it). <a href="https://github.com/HazzJC/gullp/releases">All releases &amp; notes</a>.</sub></p>
+      <p><sub>Run <code>Gullp-Setup</code>, or extract the zip and run <code>Gullp.exe</code> (keep the rest of the folder beside it). Gullp! isn't code-signed, so Windows may show a SmartScreen notice: choose More info, then Run anyway. <a href="https://github.com/HazzJC/gullp/releases">All releases &amp; notes</a>.</sub></p>
     </td>
     <td width="50%" valign="top">
       <h3>macOS</h3>
@@ -146,7 +146,9 @@ The default is H.264/AAC in MP4, which plays everywhere in Discord. Other codecs
 | VP9 | WebM | Opus | Smaller WebM for browsers and desktop |
 | GIF | GIF | None | Silent looping clip |
 
-On startup, Gullp! tests which encoders your machine supports and picks dedicated GPU first, then integrated GPU, then CPU. You can change this in Settings > Encoder. GPU encoding is much faster, while 2-pass CPU encoding can keep slightly sharper detail at very small file sizes. If a GPU encoder refuses a clip (for example, a very narrow crop), Gullp! falls back to CPU and tells you.
+Once your settings have been still for a moment and playback is paused, Gullp! quietly starts the export in the background, so it is often done by the time you click Compress. Change anything and it starts again. It skips slow exports and laptops on battery, and you can turn it off in Settings > Head start.
+
+On first launch, Gullp! tests which encoders your machine supports, remembers the answer, and picks dedicated GPU first, then integrated GPU, then CPU. You can change this in Settings > Encoder. GPU encoding is much faster, while 2-pass CPU encoding can keep slightly sharper detail at very small file sizes. If a GPU encoder refuses a clip (for example, a very narrow crop), Gullp! falls back to CPU and tells you.
 
 | Hardware | Encoder | Codecs |
 | --- | --- | --- |
@@ -176,6 +178,7 @@ npm.cmd start              # build and open Gullp!
 npm.cmd test               # engine tests
 npm.cmd run test:ui        # desktop UI tests
 npm.cmd run package        # build Windows folder in release\Gullp
+npm.cmd run installer      # package, then build release\Gullp-Setup-<version>.exe (about 6 minutes)
 node tests/desktop.cjs --packaged
 npm.cmd run capture        # refresh README/site screenshots, banner and demo
 ```
@@ -186,6 +189,8 @@ Download FFmpeg directly or for macOS:
 npm.cmd run ffmpeg
 npm.cmd run ffmpeg -- --target darwin-arm64   # or darwin-x64 (untested)
 ```
+
+The installer is built with [NSIS](https://nsis.sourceforge.io), which is downloaded into `vendor/nsis` and checked in the same way. Its scenes are rendered from the app's own seagull crew. `node scripts/installer.mjs --fast` skips the strong compression while you try changes. For unattended installs use `/S`, with `/D=C:\path` last to pick the folder.
 
 Re-render the 3D seagull animations with Blender 5:
 

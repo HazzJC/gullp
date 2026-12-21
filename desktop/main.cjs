@@ -7,6 +7,7 @@ const {
   dialog,
   ipcMain,
   nativeImage,
+  powerMonitor,
   protocol,
   shell,
 } = require('electron')
@@ -26,10 +27,10 @@ protocol.registerSchemesAsPrivileged([
 const appId = 'app.gullp'
 if (process.platform === 'win32') app.setAppUserModelId(appId)
 
-// Windows names notifications and picks their icon from the app ID's registration. Gullp! ships as
-// a zip with no installer, so it registers itself (per user, no admin) each launch. This also
-// keeps the icon path right if the folder moves. Windows may keep showing a previously cached icon
-// until the next sign-in.
+// Windows names notifications and picks their icon from the app ID's registration. The installer
+// sets this up, but the portable zip has nothing to do it, so the app registers itself (per user, no
+// admin) on every launch. This also keeps the icon path right if the folder moves. Windows may keep
+// showing a previously cached icon until the next sign-in.
 function registerAppIdentity() {
   if (process.platform !== 'win32') return
   const key = `HKCU\\Software\\Classes\\AppUserModelId\\${appId}`
@@ -39,7 +40,12 @@ function registerAppIdentity() {
     ['IconBackgroundColor', 'FF0B1728'],
   ]
   for (const [name, value] of values)
-    execFile('reg.exe', ['add', key, '/v', name, '/t', 'REG_SZ', '/d', value, '/f'], { windowsHide: true }, () => {})
+    execFile(
+      'reg.exe',
+      ['add', key, '/v', name, '/t', 'REG_SZ', '/d', value, '/f'],
+      { windowsHide: true },
+      () => {}
+    )
 }
 
 const index = path.join(__dirname, '../dist/index.html')
@@ -60,6 +66,7 @@ const types = {
 }
 
 let win,
+  ahead,
   scratch,
   current,
   job,
@@ -200,6 +207,34 @@ const inside = (file) => {
   return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel)
 }
 
+const send = (channel, ...args) => {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args)
+}
+
+// Testing every encoder takes 10 seconds or more, so keep the answer until the graphics hardware, its
+// driver or FFmpeg changes. A wrong answer is safe: the engine falls back to the CPU by itself.
+const hardwareFile = () => path.join(app.getPath('userData'), 'hardware.json')
+const hardwareMaxAge = 14 * 24 * 60 * 60 * 1000
+async function prepareHardware(version) {
+  const info = await app.getGPUInfo('basic').catch(() => undefined)
+  const key = [
+    version,
+    ...(info?.gpuDevice || []).map((d) => [d.vendorId, d.deviceId, d.driverVersion].join(':')).sort(),
+  ].join('|')
+  const known = await fsp
+    .readFile(hardwareFile(), 'utf8')
+    .then(JSON.parse)
+    .catch(() => undefined)
+  if (known?.key === key && known.found?.cpu && Date.now() - known.at < hardwareMaxAge) {
+    engine.remember(known.found)
+    return
+  }
+  engine
+    .detect((found) => send('devices', found))
+    .then((found) => fsp.writeFile(hardwareFile(), JSON.stringify({ key, at: Date.now(), found })))
+    .catch(() => {})
+}
+
 // Prefer the copy of FFmpeg shipped with the app, then one on the PATH.
 async function locate() {
   const exe = process.platform === 'win32' ? '.exe' : ''
@@ -219,7 +254,7 @@ async function locate() {
     engine.configure(paths)
     try {
       const version = await engine.version()
-      engine.detect().catch(() => {})
+      await prepareHardware(version)
       return { ready: true, source, version }
     } catch {}
   }
@@ -233,6 +268,7 @@ async function getStatus(refresh) {
 }
 
 async function clear() {
+  const dropped = dropAhead()
   waveJob?.abort()
   waveJob = undefined
   const playback = playbackJob
@@ -247,6 +283,7 @@ async function clear() {
   scratch = undefined
   // The playback copy writes into the scratch folder, so let FFmpeg exit before deleting it.
   if (playback) await playback.promise
+  await dropped
   if (old) await fsp.rm(old, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 }).catch(() => {})
 }
 
@@ -255,8 +292,8 @@ async function clear() {
 function startPlayback(file, source, dir, id) {
   const controller = new AbortController()
   const target = path.join(dir, 'playback.' + (source.proxyExt || 'mp4'))
-  const send = (...args) => {
-    if (win && !win.isDestroyed() && current?.id === id) win.webContents.send('playback', id, ...args)
+  const tell = (...args) => {
+    if (current?.id === id) send('playback', id, ...args)
   }
   let last = 0
   const promise = engine
@@ -264,14 +301,14 @@ function startPlayback(file, source, dir, id) {
       const now = Date.now()
       if (now - last < 100) return
       last = now
-      send('progress', Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0)))
+      tell('progress', Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0)))
     })
     .then(
       (out) => {
-        if (!controller.signal.aborted && current?.id === id) send('ready', url(out || target))
+        if (!controller.signal.aborted && current?.id === id) tell('ready', url(out || target))
       },
       (e) => {
-        if (!controller.signal.aborted) send('error', e?.message || 'Could not prepare playback.')
+        if (!controller.signal.aborted) tell('error', e?.message || 'Could not prepare playback.')
       }
     )
   playbackJob = { controller, promise, id }
@@ -623,13 +660,10 @@ function downloadFile(fileUrl, dest, fallbackSize, signal, onProgress, redirects
           onProgress(received, total)
         }
       })
-      pipeline(res, fs.createWriteStream(dest), { signal }).then(
-        () => {
-          onProgress(received, Math.max(received, total))
-          resolve(hash.digest('hex'))
-        },
-        reject
-      )
+      pipeline(res, fs.createWriteStream(dest), { signal }).then(() => {
+        onProgress(received, Math.max(received, total))
+        resolve(hash.digest('hex'))
+      }, reject)
     })
     req.setTimeout(30000, () => {
       req.destroy(Error('Download timed out. Check your connection and try again.'))
@@ -695,7 +729,9 @@ handler('pickInboxDir', async () => {
 })
 handler('removeInboxDir', async (dir) => {
   const existing = Array.isArray(readConfig().inboxDirs) ? readConfig().inboxDirs : []
-  const next = existing.filter((d) => path.resolve(d).toLowerCase() !== path.resolve(String(dir)).toLowerCase())
+  const next = existing.filter(
+    (d) => path.resolve(d).toLowerCase() !== path.resolve(String(dir)).toLowerCase()
+  )
   await writeConfig({ inboxDirs: next })
   startInboxWatchers()
   scheduleInboxRefresh()
@@ -811,14 +847,170 @@ task('highlights', (signal, report, trackOrTracks) => {
   if (!current) throw Error('Open a video first.')
   return engine.highlights(current.file, current.source, signal, report, trackOrTracks)
 })
+
+// ---------- Head start ----------
+// Once the settings have been still for a moment, start the export in the background. If the user
+// then asks for exactly that export, it is already finished or well on its way.
+const aheadKey = (edit) => {
+  // The device follows from the encoder setting, and hardware detection may only just have finished.
+  const { notify, sampleLength, whisperGpu, batchMixTracks, headStart, device, ...rest } = edit
+  return JSON.stringify([current?.id, rest])
+}
+let aheadTurn = 0
+async function dropAhead() {
+  const old = ahead
+  ahead = undefined
+  if (!old) return
+  old.controller.abort()
+  const result = await old.promise.catch(() => undefined)
+  if (result) await fsp.rm(result.folder, { recursive: true, force: true }).catch(() => {})
+}
+// Leave out anything slow, large or likely to be noticed: laptops on battery, long CPU encodes, GIFs
+// and captions that still need transcribing.
+async function worthStarting(edit) {
+  if (edit.codec === 'gif' || edit.mode === 'quality' || edit.captions) return false
+  if (powerMonitor.isOnBatteryPower()) return false
+  const device = edit.device || (await engine.chooseDevice(edit.encoder, edit.codec))
+  const p = planMod.plan(current.source, { ...edit, device })
+  if (!p.valid || p.copy || p.estimate > 200) return false
+  return device !== 'cpu' || (p.outputW * p.outputH * p.frameRate * p.duration) / 1e6 < 2000
+}
+handler('headStart', async (edit, token) => {
+  const turn = ++aheadTurn
+  if (!edit) return ahead?.done ? undefined : dropAhead()
+  if (!current || !scratch || job) return false
+  const key = aheadKey(edit)
+  if (ahead?.key === key) {
+    ahead.token = token
+    if (ahead.done) send('head-start', token, 1)
+    return true
+  }
+  await dropAhead()
+  const { id } = current || {}
+  if (!id || !(await worthStarting(edit))) return false
+  // Another click may have opened a video, started a job or asked for different settings meanwhile.
+  if (turn !== aheadTurn || ahead || job || current?.id !== id) return false
+  const controller = new AbortController()
+  const pace = engine.pacer()
+  const mine = {
+    key,
+    token,
+    controller,
+    pace,
+    last: ['Compressing your video', 0],
+    report: undefined,
+    done: false,
+  }
+  let told = 0
+  mine.promise = renderExport(
+    controller.signal,
+    (...args) => {
+      mine.last = args
+      mine.report?.(...args)
+      const now = Date.now()
+      if (ahead !== mine || now - told < 100) return
+      told = now
+      send('head-start', mine.token, Math.max(0, Math.min(0.99, args[1] || 0)))
+    },
+    edit,
+    { pace }
+  )
+  ahead = mine
+  pending.add(mine.promise)
+  mine.promise
+    .then(
+      () => {
+        mine.done = true
+        if (ahead === mine) send('head-start', mine.token, 1)
+      },
+      () => {
+        // Let the real export show the error, if the user ever asks for it.
+        if (ahead === mine) send('head-start', mine.token)
+      }
+    )
+    .finally(() => pending.delete(mine.promise))
+  return true
+})
+// Take over the head start when it matches, and report its progress from here on.
+async function claimAhead(signal, report, edit) {
+  if (!ahead || ahead.key !== aheadKey(edit)) return
+  const mine = ahead
+  ahead = undefined
+  mine.pace.hurry()
+  mine.report = report
+  if (!mine.done) report(...mine.last)
+  const stop = () => mine.controller.abort()
+  signal.addEventListener('abort', stop, { once: true })
+  const result = await mine.promise.catch(() => undefined)
+  signal.removeEventListener('abort', stop)
+  signal.throwIfAborted()
+  return result
+}
+
+// Render a full export into its own folder. Nothing else changes until publish() is called.
+async function renderExport(signal, report, edit, options = {}) {
+  const ext = engine.extension(edit.codec)
+  const began = performance.now()
+  const folder = path.join(scratch, randomUUID())
+  const output = path.join(folder, safeOutputBase(current.file, '-gullp.' + ext))
+  const { file, source } = current
+  try {
+    await fsp.mkdir(folder)
+    const result = await engine.encode(file, source, edit, output, null, signal, report, options)
+    const image = path.join(folder, 'thumb.jpg')
+    const thumb =
+      ext !== 'gif' &&
+      (await engine.thumbnail(output, result.duration, image).then(
+        () => true,
+        () => false
+      ))
+    signal.throwIfAborted()
+    return {
+      folder,
+      output,
+      ext,
+      thumb: thumb ? image : undefined,
+      elapsed: performance.now() - began,
+      result,
+    }
+  } catch (e) {
+    await fsp.rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+    throw e
+  }
+}
+function publish({ output, ext, thumb, elapsed, result }, extra = {}, notify) {
+  const id = randomUUID()
+  const name = path.basename(output)
+  finished = output
+  saved = undefined
+  outputs.clear()
+  outputs.set(id, { file: output, thumb: ext === 'gif' ? output : thumb || '', name, ext })
+  const sizeText =
+    result.bytes < 1e6 ? Math.round(result.bytes / 1000) + ' KB' : (result.bytes / 1e6).toFixed(2) + ' MB'
+  notifyDone('Gullp! finished compressing', `${name} · ${sizeText}`, notify)
+  return {
+    ...result,
+    ...extra,
+    id,
+    url: url(output),
+    name,
+    ext,
+    elapsed,
+    thumb: ext === 'gif' ? url(output) : thumb && url(thumb),
+  }
+}
+
 task('encode', async (signal, report, edit, position) => {
   if (!current || !scratch) throw Error('Open a video first.')
+  if (position == null) {
+    const ready = await claimAhead(signal, report, edit)
+    if (ready) return publish(ready, {}, edit.notify)
+  }
+  // Any other head start only competes with this job. Keep a finished one in case it's wanted later.
+  if (position == null || !ahead?.done) await dropAhead()
   const ext = engine.extension(edit.codec)
-  // Full exports get a readable name (truncated for Windows MAX_PATH safety), used as Discord's attachment name.
   const folder = path.join(scratch, randomUUID())
-  await fsp.mkdir(folder)
-  const output =
-    position == null ? path.join(folder, safeOutputBase(current.file, '-gullp.' + ext)) : path.join(folder, 'preview.' + ext)
+  const output = path.join(folder, 'preview.' + ext)
   try {
     let captionCues = Array.isArray(edit.captionCues) ? edit.captionCues : undefined
     let captionKey
@@ -829,51 +1021,36 @@ task('encode', async (signal, report, edit, position) => {
       captionCues = ensured.cues
       captionKey = ensured.key
     }
-    const result = await engine.encode(current.file, current.source, edit, output, position, signal, report, {
-      captionCues,
-      cuesAtBaseSpeed: !!edit.cuesAtBaseSpeed || !!captionKey,
-    })
+    const options = { captionCues, cuesAtBaseSpeed: !!edit.cuesAtBaseSpeed || !!captionKey }
+    if (position == null) {
+      const made = await renderExport(signal, report, edit, options)
+      return publish(made, { captionCues, captionKey }, edit.notify)
+    }
+    await fsp.mkdir(folder)
+    const result = await engine.encode(
+      current.file,
+      current.source,
+      edit,
+      output,
+      position,
+      signal,
+      report,
+      options
+    )
     // A GIF image has no seek/play controls. Decode the actual GIF into a
     // seekable comparison copy so both sides follow the same clock.
     let playback = output
-    if (position != null && ext === 'gif') {
+    if (ext === 'gif') {
       playback = path.join(folder, 'comparison.mp4')
       await engine.playable(output, playback, signal, report, result.duration)
-    }
-    let thumb
-    let id
-    if (position == null) {
-      id = randomUUID()
-      if (ext !== 'gif') {
-        const image = path.join(folder, 'thumb.jpg')
-        thumb = await engine.thumbnail(output, result.duration, image).then(
-          () => url(image),
-          () => undefined
-        )
-      }
-      signal.throwIfAborted()
-      finished = output
-      saved = undefined
-      outputs.clear()
-      outputs.set(id, {
-        file: output,
-        thumb: ext === 'gif' ? output : path.join(folder, 'thumb.jpg'),
-        name: path.basename(output),
-        ext,
-      })
-      const sizeText =
-        result.bytes < 1e6 ? Math.round(result.bytes / 1000) + ' KB' : (result.bytes / 1e6).toFixed(2) + ' MB'
-      notifyDone('Gullp! finished compressing', `${path.basename(output)} · ${sizeText}`, edit.notify)
     }
     const { beforeFile, ...rest } = result
     return {
       ...rest,
-      id,
       url: url(playback),
       beforeUrl: beforeFile ? url(beforeFile) : undefined,
       name: path.basename(output),
       ext,
-      thumb: thumb || (ext === 'gif' && position == null ? url(output) : undefined),
       captionCues,
       captionKey,
     }
@@ -882,9 +1059,35 @@ task('encode', async (signal, report, edit, position) => {
     throw e
   }
 })
+// A graphics card has time for several encodes at once, which finishes a batch almost twice as fast.
+// One CPU encode already uses every core.
+const laneCount = (device, count) => (device === 'cpu' ? 1 : Math.min(3, count))
+async function inLanes(lanes, count, signal, fn) {
+  let next = 0
+  await Promise.all(
+    Array.from({ length: lanes }, async () => {
+      while (next < count && !signal.aborted) await fn(next++)
+    })
+  )
+}
+// Combine the progress of several encodes into one bar that never moves backwards.
+function tally(count, report) {
+  const values = Array(count).fill(0)
+  let completed = 0
+  const tell = (i, value, detail) => {
+    values[i] = Math.max(values[i], Math.min(1, value || 0))
+    report(values.reduce((sum, v) => sum + v, 0) / count, completed, detail)
+  }
+  tell.done = (i, detail) => {
+    completed++
+    tell(i, 1, detail)
+  }
+  return tell
+}
 task('encodeSplit', async (signal, report, edit, parts) => {
   if (!current || !scratch) throw Error('Open a video first.')
   if (edit.codec === 'gif') throw Error('Splitting is not supported for GIFs.')
+  await dropAhead()
   const total = Math.max(2, Math.min(24, Math.round(parts)))
   const ext = engine.extension(edit.codec)
   const baseName = safeOutputBase(current.file, '')
@@ -895,58 +1098,72 @@ task('encodeSplit', async (signal, report, edit, parts) => {
     captionCues = ensured.cues
     captionKey = ensured.key
   }
-  const results = []
+  const results = Array(total)
   // Keep the previous export usable until all new parts have finished.
   const staged = new Map()
   const folders = []
-  try {
-    for (let i = 0; i < total; i++) {
+  const { file, source } = current
+  const device = edit.device || (await engine.chooseDevice(edit.encoder, edit.codec))
+  const lanes = laneCount(device, total)
+  const tell = tally(total, (value, completed) =>
+    report(`Splitting into ${total} parts`, value, `${completed} of ${total} parts done`)
+  )
+  // One failed part stops the others, because a video with a piece missing is no use.
+  const halt = new AbortController()
+  const stopped = AbortSignal.any([signal, halt.signal])
+  let failure
+  await inLanes(lanes, total, stopped, async (i) => {
+    try {
       const folder = path.join(scratch, randomUUID())
-      await fsp.mkdir(folder)
       folders.push(folder)
+      await fsp.mkdir(folder)
       const output = path.join(folder, `${baseName}-part${i + 1}.${ext}`)
-      const partReport = (label, value, detail) =>
-        report(label, (i + value) / total, detail || `Part ${i + 1} of ${total}`)
       const result = await engine.encode(
-        current.file,
-        current.source,
+        file,
+        source,
         edit,
         output,
         null,
-        signal,
-        partReport,
+        stopped,
+        (_label, value) => tell(i, value),
         {
           part: { index: i, total },
           captionCues,
           cuesAtBaseSpeed: !!edit.cuesAtBaseSpeed || !!captionKey,
+          shared: lanes > 1,
         }
       )
       const id = randomUUID()
+      const name = path.basename(output)
       const image = path.join(folder, 'thumb.jpg')
       const thumb = await engine.thumbnail(output, result.duration, image).then(
         () => url(image),
         () => undefined
       )
-      staged.set(id, { file: output, thumb: image, name: path.basename(output), ext })
-      results.push({
+      staged.set(id, { file: output, thumb: image, name, ext })
+      results[i] = {
         ...result,
         id,
         url: url(output),
-        name: path.basename(output),
+        name,
         ext,
         thumb,
         captionKey,
         part: { index: i + 1, total },
-      })
-      signal.throwIfAborted()
+      }
+      tell.done(i)
+    } catch (e) {
+      failure ??= e
+      halt.abort()
     }
-  } catch (e) {
+  })
+  if (failure || signal.aborted) {
     for (const [id, file] of media) if (folders.includes(path.dirname(file))) media.delete(id)
     await Promise.allSettled(folders.map((folder) => fsp.rm(folder, { recursive: true, force: true })))
-    throw e
+    throw failure || Error('Cancelled')
   }
   outputs.clear()
-  for (const [id, item] of staged) outputs.set(id, item)
+  for (const { id } of results) outputs.set(id, staged.get(id))
   finished = staged.get(results[0].id).file
   saved = undefined
   notifyDone('Gullp! finished splitting', `${total} parts ready for ${baseName}`, edit.notify)
@@ -967,106 +1184,109 @@ task('batchEncode', async (signal, report, files, options) => {
   const dir = await fsp.mkdtemp(path.join(app.getPath('temp'), 'gullp-'))
   scratch = dir
   const ext = engine.extension(options.codec)
-  const results = []
+  const count = validFiles.length
+  const results = Array(count)
   const staged = new Map()
   const usedNames = new Set()
-  try {
-    for (let i = 0; i < validFiles.length; i++) {
-      signal.throwIfAborted()
-      const file = validFiles[i]
-      const labelBase = path.basename(file)
-      try {
-        report(`Batch ${i + 1}/${validFiles.length}`, i / validFiles.length, labelBase)
-        const source = await engine.probe(file, signal)
-        const folder = path.join(dir, randomUUID())
-        await fsp.mkdir(folder)
-        const outName = uniqueOutputName(safeOutputBase(file, '-gullp'), ext, usedNames)
-        const output = path.join(folder, outName)
-        const tracks = source.audio
-          ? options.batchMixTracks && source.audioTracks?.length > 1
-            ? source.audioTracks.map((_, idx) => idx)
-            : [0]
-          : []
-        const edit = {
-          start: 0,
-          end: source.duration,
-          cuts: [],
-          crop: { x: 0, y: 0, w: 1, h: 1 },
-          target: options.target || 10,
-          useMiB: !!options.useMiB,
-          mode: options.mode || 'size',
-          crf: options.crf,
-          rate: 0,
-          height: 0,
-          fps: 0,
-          audio: 0,
-          muted: false,
-          tracks,
-          trackVolumes: {},
-          denoise: false,
-          normalize: false,
-          speed: 1,
-          captions: false,
-          keepOriginal: options.keepOriginal !== false,
-          codec: options.codec || 'h264',
-          encoder: options.encoder || 'auto',
-          slow: !!options.slow,
-          notify: options.notify !== false,
-        }
-        const res = await engine.encode(
-          file,
-          source,
-          edit,
-          output,
-          null,
-          signal,
-          (lbl, val, detail) =>
-            report(
-              `Batch ${i + 1}/${validFiles.length} · ${lbl}`,
-              (i + val) / validFiles.length,
-              detail || labelBase
-            )
+  const names = validFiles.map((file) => uniqueOutputName(safeOutputBase(file, '-gullp'), ext, usedNames))
+  const lanes = laneCount(await engine.chooseDevice(options.encoder, options.codec || 'h264'), count)
+  const tell = tally(count, (value, completed, detail) =>
+    report(`Compressing ${count} videos`, value, `${completed} of ${count} done · ${detail}`)
+  )
+  await inLanes(lanes, count, signal, async (i) => {
+    const file = validFiles[i]
+    const labelBase = path.basename(file)
+    try {
+      tell(i, 0, labelBase)
+      const source = await engine.probe(file, signal)
+      const folder = path.join(dir, randomUUID())
+      await fsp.mkdir(folder)
+      const outName = names[i]
+      const output = path.join(folder, outName)
+      const tracks = source.audio
+        ? options.batchMixTracks && source.audioTracks?.length > 1
+          ? source.audioTracks.map((_, idx) => idx)
+          : [0]
+        : []
+      const edit = {
+        start: 0,
+        end: source.duration,
+        cuts: [],
+        crop: { x: 0, y: 0, w: 1, h: 1 },
+        target: options.target || 10,
+        useMiB: !!options.useMiB,
+        mode: options.mode || 'size',
+        crf: options.crf,
+        rate: 0,
+        height: 0,
+        fps: 0,
+        audio: 0,
+        muted: false,
+        tracks,
+        trackVolumes: {},
+        denoise: false,
+        normalize: false,
+        speed: 1,
+        captions: false,
+        keepOriginal: options.keepOriginal !== false,
+        codec: options.codec || 'h264',
+        encoder: options.encoder || 'auto',
+        slow: !!options.slow,
+        notify: options.notify !== false,
+      }
+      const res = await engine.encode(
+        file,
+        source,
+        edit,
+        output,
+        null,
+        signal,
+        (_label, value) => tell(i, value, labelBase),
+        { shared: lanes > 1 }
+      )
+      const id = randomUUID()
+      let thumb
+      if (ext !== 'gif') {
+        const image = path.join(folder, 'thumb.jpg')
+        thumb = await engine.thumbnail(output, res.duration, image).then(
+          () => url(image),
+          () => undefined
         )
-        const id = randomUUID()
-        let thumb
-        if (ext !== 'gif') {
-          const image = path.join(folder, 'thumb.jpg')
-          thumb = await engine.thumbnail(output, res.duration, image).then(
-            () => url(image),
-            () => undefined
-          )
-        }
-        staged.set(id, {
-          file: output,
-          thumb: ext === 'gif' ? output : path.join(folder, 'thumb.jpg'),
-          name: outName,
-          ext,
-        })
-        results.push({
-          ...res,
-          id,
-          url: url(output),
-          name: outName,
-          sourceName: labelBase,
-          ext,
-          thumb: thumb || (ext === 'gif' ? url(output) : undefined),
-        })
-      } catch (e) {
-        if (signal.aborted) throw e
-        results.push({
-          sourceName: labelBase,
-          name: labelBase,
-          ext,
-          error: e?.message || 'Could not compress this file.',
-        })
+      }
+      staged.set(id, {
+        file: output,
+        thumb: ext === 'gif' ? output : path.join(folder, 'thumb.jpg'),
+        name: outName,
+        ext,
+      })
+      results[i] = {
+        ...res,
+        id,
+        url: url(output),
+        name: outName,
+        sourceName: labelBase,
+        sourceBytes: source.bytes,
+        ext,
+        thumb: thumb || (ext === 'gif' ? url(output) : undefined),
+      }
+    } catch (e) {
+      if (signal.aborted) return
+      results[i] = {
+        sourceName: labelBase,
+        name: labelBase,
+        ext,
+        error: e?.message || 'Could not compress this file.',
       }
     }
-  } catch (e) {
-    if (signal.aborted) await clear()
-    throw e
+    tell.done(i, labelBase)
+  })
+  if (signal.aborted) {
+    await clear()
+    signal.throwIfAborted()
   }
   outputs.clear()
-  for (const [id, item] of staged) outputs.set(id, item)
+  // Lanes finish in any order. Keep the order the files were dropped in.
+  for (const { id } of results) if (id) outputs.set(id, staged.get(id))
   const firstOk = results.find((r) => r.id)
   finished = firstOk ? staged.get(firstOk.id).file : undefined
   saved = undefined
@@ -1257,11 +1477,12 @@ app.once('will-quit', async (event) => {
     } catch {}
   }
   // An idle app has no file handles to drain. Let Electron finish this quit event.
-  if (!job && !waveJob && !playbackJob && !scratch && pending.size === 0) return
+  if (!job && !ahead && !waveJob && !playbackJob && !scratch && pending.size === 0) return
   event.preventDefault()
   waveJob?.abort()
   playbackJob?.controller.abort()
   job?.abort()
+  ahead?.controller.abort()
   await Promise.allSettled(pending)
   await clear()
   setImmediate(() => app.quit())

@@ -70,11 +70,12 @@ export const devices = {
   cpu: 'CPU',
 }
 // Auto prefers a dedicated GPU, then integrated graphics. The generic Windows encoder is opt-in.
+export const autoDevices = ['nvidia', 'amd', 'intel', 'apple']
 export function pickDevice(choice, codec, available) {
   if (codec === 'gif') return 'cpu'
   const has = (device) => !!available?.[device]?.includes(codec)
   if (choice && choice !== 'auto') return has(choice) ? choice : 'cpu'
-  return ['nvidia', 'amd', 'intel', 'apple'].find(has) || 'cpu'
+  return autoDevices.find(has) || 'cpu'
 }
 
 // Work in original source time so trimming never moves an accepted cut.
