@@ -491,18 +491,14 @@ button:active {
 .selection b:is(:hover, :active, :focus-visible) {
   scale: 1.18 1.06;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .presetRow:before {
-    transition:
-      left 0.42s var(--spring),
-      right 0.42s var(--spring);
-  }
+:where(:root:not([data-calm])) .presetRow:before {
+  transition:
+    left 0.42s var(--spring),
+    right 0.42s var(--spring);
 }
-@media (prefers-reduced-motion: reduce) {
-  .shower,
-  .dropSplash {
-    display: none;
-  }
+:where(:root[data-calm]) .shower,
+:where(:root[data-calm]) .dropSplash {
+  display: none;
 }
 [data-theme='dark'] {
   .flightTrack,

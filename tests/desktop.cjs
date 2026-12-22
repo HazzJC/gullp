@@ -128,7 +128,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
   if (require('node:fs').existsSync(path.join(vendor, 'ffprobe' + exe)))
     configure({ ffmpeg: path.join(vendor, 'ffmpeg' + exe), ffprobe: path.join(vendor, 'ffprobe' + exe) })
   const dir = await mkdtemp(path.join(os.tmpdir(), 'gullp-ui-'))
-  const dest = path.join(dir, 'Flower-gullp.mp4')
+  const dest = path.join(dir, 'Snack-time-gullp.mp4')
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 4 }))
   const app = await _electron.launch({
     env,
@@ -172,6 +172,15 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
       frame
     )
     await click('Settings')
+    // Everyday switches come first. Turning animation off stops every one of them.
+    const animations = page.getByRole('checkbox', { name: 'Animations' })
+    await page.getByRole('checkbox', { name: /Head start/ }).waitFor()
+    assert.equal(await page.getByRole('combobox').count(), 0)
+    await animations.uncheck()
+    await page.waitForFunction(() => document.getAnimations().length === 0)
+    await animations.check()
+    await page.waitForFunction(() => document.getAnimations().length > 0)
+    await page.getByRole('tab', { name: 'Advanced' }).click()
     await page.getByRole('combobox').first().waitFor()
     await page
       .locator('dialog')
@@ -183,11 +192,12 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
       .waitFor()
     await page
       .locator('dialog')
-      .getByText(/Notify when an export finishes/)
+      .getByText(/^(Found|No supported)/)
       .waitFor()
+    await page.getByRole('tab', { name: 'Simple' }).click()
     await page
       .locator('dialog')
-      .getByText(/^(Found|No supported)/)
+      .getByText(/Notify when an export finishes/)
       .waitFor()
     await page.locator('dialog').getByTitle('Close').click()
     await closed(page)
@@ -294,7 +304,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     }, dir)
     await click('Compress video')
     await page.locator('.successCrew .cheer').waitFor()
-    assert.match(await page.locator('.fileCard').innerText(), /Flower-gullp\.mp4/)
+    assert.match(await page.locator('.fileCard').innerText(), /Snack-time-gullp\.mp4/)
     await page.locator('.fileCard img').waitFor()
     await page.getByRole('button', { name: 'Copy to clipboard' }).waitFor()
     // Closing the result keeps the export until it is replaced.
@@ -335,7 +345,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     await page.keyboard.press('Escape')
     await closed(page)
     await app.evaluate(({ dialog }) => {
-      dialog.showOpenDialog = async () => ({ filePaths: [process.cwd() + '/assets/Flower.mp4'] })
+      dialog.showOpenDialog = async () => ({ filePaths: [process.cwd() + '/assets/Snack-time.mp4'] })
     })
     await page.keyboard.press('Control+o')
     await page.getByText("Your compressed video hasn't been saved").waitFor()

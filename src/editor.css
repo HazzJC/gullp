@@ -326,10 +326,8 @@ video {
 .at-br {
   right: 0;
 }
-@media (prefers-reduced-motion: reduce) {
-  .offcut {
-    display: none;
-  }
+:where(:root[data-calm]) .offcut {
+  display: none;
 }
 .strip canvas {
   width: 100%;

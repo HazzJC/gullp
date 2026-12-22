@@ -33,7 +33,7 @@ import { HomeCrew, Processing, Worker } from './Crew'
 import { Confirm, Modal, Targets, Toast, type Notice } from './common'
 import { Editor, type EditorState } from './Editor'
 import './theme.css'
-import { morph, Splash, type SplashPoint } from './motion'
+import { morph, Splash, useAmbient, useCalm, type SplashPoint } from './motion'
 import {
   ago,
   formatError,
@@ -41,6 +41,7 @@ import {
   mb,
   time,
   defaultPrefs,
+  modKey,
   type Source,
   type Work,
   type Prefs,
@@ -67,6 +68,7 @@ function readPrefs(): Prefs {
     prefs.keepOriginal = prefs.keepOriginal !== false
     prefs.batchMixTracks = !!prefs.batchMixTracks
     prefs.headStart = prefs.headStart !== false
+    prefs.animations = prefs.animations !== false
     return prefs
   } catch {
     return defaultPrefs
@@ -154,6 +156,9 @@ function App({
     },
   })
   const [dialog, setDialog] = useState('')
+  const [tab, setTab] = useState<'simple' | 'advanced'>('simple')
+  useCalm(prefs.animations)
+  useAmbient()
   const [error, setError] = useState('')
   const [drag, setDrag] = useState(false)
   const [pending, setPending] = useState<Pending>()
@@ -352,7 +357,14 @@ function App({
           >
             {dark ? <Sun /> : <Moon />}
           </button>
-          <button className="icon settings" title="Settings" onClick={() => setDialog('settings')}>
+          <button
+            className="icon settings"
+            title="Settings"
+            onClick={() => {
+              setTab('simple')
+              setDialog('settings')
+            }}
+          >
             <Settings />
           </button>
         </div>
@@ -550,7 +562,7 @@ function App({
               [
                 Scissors,
                 'Keep the good bits',
-                'Drag the yellow trim handles, crop the frame, adjust speed/fades, or review quiet and frozen sections. Press Space to play, use arrow keys to seek and Ctrl+Z to undo.',
+                `Drag the yellow trim handles, crop the frame, adjust speed/fades, or review quiet and frozen sections. Press Space to play, use arrow keys to seek and ${modKey}Z to undo.`,
               ],
               [
                 Download,
@@ -574,265 +586,297 @@ function App({
       )}
       {dialog === 'settings' && (
         <Modal title="Settings" close={() => setDialog('')}>
-          <label className="row">
-            Encoder
-            <select
-              value={prefs.encoder}
-              onChange={(e) => setPrefs({ ...prefs, encoder: e.target.value as Prefs['encoder'] })}
-            >
-              <option value="auto">
-                Auto
-                {status?.devices
-                  ? ' · ' + devices[pickDevice('auto', prefs.codec, status.devices) as Device]
-                  : ''}
-              </option>
-              {found.map(([d]) => (
-                <option key={d} value={d}>
-                  {devices[d]}
-                </option>
-              ))}
-              <option value="cpu">CPU</option>
-            </select>
-          </label>
-          <p className="note">
-            {!status?.devices
-              ? 'Checking your graphics hardware…'
-              : found.length
-                ? 'Found ' +
-                  found
-                    .map(([d, list]) => `${devices[d]} (${list.map((c) => codecs[c].label).join(', ')})`)
-                    .join(', ') +
-                  '. Graphics hardware is much faster. The CPU usually keeps more detail at small sizes.'
-                : 'No supported graphics encoder was found, so Gullp! uses the CPU.'}
-          </p>
-          <label className="row">
-            Format
-            <select
-              value={prefs.codec}
-              onChange={(e) => setPrefs({ ...prefs, codec: e.target.value as Codec })}
-            >
-              {Object.entries(codecs).map(([key, c]) => (
-                <option key={key} value={key}>
-                  {c.label} ({c.ext.toUpperCase()})
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="note">{codecs[prefs.codec].note}</p>
-          <label className="row">
-            Encoding speed
-            <select
-              value={prefs.slow ? 'medium' : 'fast'}
-              onChange={(e) => setPrefs({ ...prefs, slow: e.target.value === 'medium' })}
-            >
-              <option value="fast">Fast</option>
-              <option value="medium">Higher quality</option>
-            </select>
-          </label>
-          <p className="note">Higher quality takes longer and can preserve more detail at a low bitrate.</p>
-          <label className="row">
-            Preview length
-            <select
-              value={prefs.sampleLength}
-              onChange={(e) => setPrefs({ ...prefs, sampleLength: +e.target.value })}
-            >
-              {[3, 5, 10, 15].map((n) => (
-                <option key={n} value={n}>
-                  {n} seconds
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="note">
-            Previews use your export settings. The exact quality can vary as the encoder distributes bits
-            across the whole video.
-          </p>
-          <label className="row checkRow">
-            <span>Use binary MiB (1,024 KB) instead of decimal MB</span>
-            <input
-              type="checkbox"
-              checked={prefs.useMiB}
-              onChange={(e) => setPrefs({ ...prefs, useMiB: e.target.checked })}
-            />
-          </label>
-          <p className="note">Decimal MB leaves extra headroom below binary MiB upload limits.</p>
-          <label className="row checkRow">
-            <span>Keep the original when it already fits</span>
-            <input
-              type="checkbox"
-              checked={prefs.keepOriginal}
-              onChange={(e) => setPrefs({ ...prefs, keepOriginal: e.target.checked })}
-            />
-          </label>
-          <p className="note">
-            A clip under the target with no crop, cuts or effects is copied untouched: instant, full quality.
-          </p>
-          <label className="row checkRow">
-            <span>Head start</span>
-            <input
-              type="checkbox"
-              checked={prefs.headStart}
-              onChange={(e) => setPrefs({ ...prefs, headStart: e.target.checked })}
-            />
-          </label>
-          <p className="note">
-            Starts compressing quietly while you look over your settings, so the export is often ready when
-            you ask. Off while on battery power.
-          </p>
-          <label className="row checkRow">
-            <span>Mix all audio tracks in batch mode</span>
-            <input
-              type="checkbox"
-              checked={prefs.batchMixTracks}
-              onChange={(e) => setPrefs({ ...prefs, batchMixTracks: e.target.checked })}
-            />
-          </label>
-          <p className="note">
-            Off keeps track 1 only so OBS recordings with a combined track aren&apos;t doubled.
-          </p>
-          <label className="row checkRow">
-            <span>Notify when an export finishes</span>
-            <input
-              type="checkbox"
-              checked={prefs.notify}
-              onChange={(e) => setPrefs({ ...prefs, notify: e.target.checked })}
-            />
-          </label>
-          <p className="note">Shows a notification if Gullp! is in the background when encoding completes.</p>
-          {contextMenu.supported && (
-            <>
+          <div className="settingsTabs" role="tablist">
+            {(['simple', 'advanced'] as const).map((id) => (
+              <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}>
+                {id === 'simple' ? 'Simple' : 'Advanced'}
+              </button>
+            ))}
+          </div>
+          {tab === 'simple' ? (
+            <div role="tabpanel">
               <label className="row checkRow">
-                <span>Right-click &ldquo;Compress with Gullp!&rdquo; in Explorer</span>
+                <span>Head start (compress early)</span>
                 <input
                   type="checkbox"
-                  checked={contextMenu.enabled}
-                  onChange={(e) => void toggleContextMenu(e.target.checked)}
+                  checked={prefs.headStart}
+                  onChange={(e) => setPrefs({ ...prefs, headStart: e.target.checked })}
                 />
               </label>
-              <p className="note">Adds Gullp! to the context menu for video files on this Windows account.</p>
-            </>
-          )}
-          <div className="captionModelsBox">
-            <div className="captionModelsTitle">Recordings inbox folders</div>
-            <div className="inboxFoldersList">
-              {inboxDirs.length === 0 ? (
-                <small className="inlineStatus">
-                  Watching default Videos / OBS / ShadowPlay / Medal folders.
-                </small>
-              ) : (
-                inboxDirs.map((dir) => (
-                  <div className="row inboxFolderRow" key={dir}>
-                    <span title={dir}>{dir}</span>
-                    <button
-                      type="button"
-                      className="icon"
-                      title="Stop watching folder"
-                      onClick={() =>
-                        void api
-                          .removeInboxDir(dir)
-                          .then((next) => {
-                            setInboxDirs(next)
-                            void api
-                              .inbox()
-                              .then(setInbox)
-                              .catch(() => {})
-                          })
-                          .catch((e) => setError(formatError(e, 'Could not remove folder.')))
-                      }
-                    >
-                      <Trash2 size={15} />
-                    </button>
-                  </div>
-                ))
-              )}
-              <button
-                type="button"
-                className="secondary smallBtn"
-                onClick={() =>
-                  void api
-                    .pickInboxDir()
-                    .then((next) => {
-                      setInboxDirs(next)
-                      void api
-                        .inbox()
-                        .then(setInbox)
-                        .catch(() => {})
-                    })
-                    .catch((e) => setError(formatError(e, 'Could not add folder.')))
-                }
-              >
-                <FolderPlus size={15} />
-                Add recordings folder
-              </button>
-            </div>
-          </div>
-          <div className="captionModelsBox">
-            <div className="captionModelsTitle">Auto captions models</div>
-            {(['tiny', 'base'] as CaptionModelId[]).map((id) => {
-              const info = captionModel.models[id]
-              const active = info.ready && captionModel.active === id
-              return (
-                <div className="row checkRow modelRow" key={id}>
-                  <label className="modelLabel">
+              <p className="note">
+                Starts exporting while you look over your settings. Turn it off on a slower PC, or if nothing
+                should compress until you ask. It's always off on battery.
+              </p>
+              <label className="row checkRow">
+                <span>Animations</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.animations}
+                  onChange={(e) => setPrefs({ ...prefs, animations: e.target.checked })}
+                />
+              </label>
+              <p className="note">
+                The seagulls, waves and transitions. Turn off to save power and processor time.
+              </p>
+              <label className="row checkRow">
+                <span>Notify when an export finishes</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.notify}
+                  onChange={(e) => setPrefs({ ...prefs, notify: e.target.checked })}
+                />
+              </label>
+              <p className="note">
+                Shows a notification if Gullp! is in the background when encoding completes.
+              </p>
+              <label className="row checkRow">
+                <span>Keep the original when it already fits</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.keepOriginal}
+                  onChange={(e) => setPrefs({ ...prefs, keepOriginal: e.target.checked })}
+                />
+              </label>
+              <p className="note">
+                A clip under the target with no crop, cuts or effects is copied untouched: instant, full
+                quality.
+              </p>
+              {contextMenu.supported && (
+                <>
+                  <label className="row checkRow">
+                    <span>Right-click &ldquo;Compress with Gullp!&rdquo; in Explorer</span>
                     <input
-                      type="radio"
-                      name="captionModel"
-                      checked={active}
-                      disabled={!info.ready}
-                      onChange={() =>
-                        void api
-                          .setCaptionModel(id)
-                          .then(setCaptionModel)
-                          .catch((e) => setError(formatError(e, 'Could not select model.')))
-                      }
+                      type="checkbox"
+                      checked={contextMenu.enabled}
+                      onChange={(e) => void toggleContextMenu(e.target.checked)}
                     />
-                    <span>
-                      {id === 'tiny' ? 'Whisper Tiny' : 'Whisper Base'}
-                      <small className="inlineStatus">
-                        {id === 'tiny' ? 'Fast · ~75 MB' : 'More accurate on noisy comms · ~142 MB'}
-                        {info.ready ? ' · Ready' : ''}
-                      </small>
-                    </span>
                   </label>
-                  {info.ready ? (
-                    <button
-                      className="secondary smallBtn"
-                      onClick={() =>
-                        void api
-                          .removeCaptions(id)
-                          .then(setCaptionModel)
-                          .catch((e) => setError(formatError(e, 'Could not remove model.')))
-                      }
-                    >
-                      Remove
-                    </button>
+                  <p className="note">
+                    Adds Gullp! to the context menu for video files on this Windows account.
+                  </p>
+                </>
+              )}
+            </div>
+          ) : (
+            <div role="tabpanel">
+              <label className="row">
+                Encoder
+                <select
+                  value={prefs.encoder}
+                  onChange={(e) => setPrefs({ ...prefs, encoder: e.target.value as Prefs['encoder'] })}
+                >
+                  <option value="auto">
+                    Auto
+                    {status?.devices
+                      ? ' · ' + devices[pickDevice('auto', prefs.codec, status.devices) as Device]
+                      : ''}
+                  </option>
+                  {found.map(([d]) => (
+                    <option key={d} value={d}>
+                      {devices[d]}
+                    </option>
+                  ))}
+                  <option value="cpu">CPU</option>
+                </select>
+              </label>
+              <p className="note">
+                {!status?.devices
+                  ? 'Checking your graphics hardware…'
+                  : found.length
+                    ? 'Found ' +
+                      found
+                        .map(([d, list]) => `${devices[d]} (${list.map((c) => codecs[c].label).join(', ')})`)
+                        .join(', ') +
+                      '. Graphics hardware is much faster. The CPU usually keeps more detail at small sizes.'
+                    : 'No supported graphics encoder was found, so Gullp! uses the CPU.'}
+              </p>
+              <label className="row">
+                Format
+                <select
+                  value={prefs.codec}
+                  onChange={(e) => setPrefs({ ...prefs, codec: e.target.value as Codec })}
+                >
+                  {Object.entries(codecs).map(([key, c]) => (
+                    <option key={key} value={key}>
+                      {c.label} ({c.ext.toUpperCase()})
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="note">{codecs[prefs.codec].note}</p>
+              <label className="row">
+                Encoding speed
+                <select
+                  value={prefs.slow ? 'medium' : 'fast'}
+                  onChange={(e) => setPrefs({ ...prefs, slow: e.target.value === 'medium' })}
+                >
+                  <option value="fast">Fast</option>
+                  <option value="medium">Higher quality</option>
+                </select>
+              </label>
+              <p className="note">
+                Higher quality takes longer and can preserve more detail at a low bitrate.
+              </p>
+              <label className="row">
+                Preview length
+                <select
+                  value={prefs.sampleLength}
+                  onChange={(e) => setPrefs({ ...prefs, sampleLength: +e.target.value })}
+                >
+                  {[3, 5, 10, 15].map((n) => (
+                    <option key={n} value={n}>
+                      {n} seconds
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <p className="note">
+                Previews use your export settings. The exact quality can vary as the encoder distributes bits
+                across the whole video.
+              </p>
+              <label className="row checkRow">
+                <span>Use binary MiB (1,024 KB) instead of decimal MB</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.useMiB}
+                  onChange={(e) => setPrefs({ ...prefs, useMiB: e.target.checked })}
+                />
+              </label>
+              <p className="note">Decimal MB leaves extra headroom below binary MiB upload limits.</p>
+              <label className="row checkRow">
+                <span>Mix all audio tracks in batch mode</span>
+                <input
+                  type="checkbox"
+                  checked={prefs.batchMixTracks}
+                  onChange={(e) => setPrefs({ ...prefs, batchMixTracks: e.target.checked })}
+                />
+              </label>
+              <p className="note">
+                Off keeps track 1 only so OBS recordings with a combined track aren&apos;t doubled.
+              </p>
+              <div className="captionModelsBox">
+                <div className="captionModelsTitle">Recordings inbox folders</div>
+                <div className="inboxFoldersList">
+                  {inboxDirs.length === 0 ? (
+                    <small className="inlineStatus">
+                      Watching default Videos / OBS / ShadowPlay / Medal folders.
+                    </small>
                   ) : (
-                    <button className="secondary smallBtn" onClick={() => void downloadSpeechModel(id)}>
-                      Download
-                    </button>
+                    inboxDirs.map((dir) => (
+                      <div className="row inboxFolderRow" key={dir}>
+                        <span title={dir}>{dir}</span>
+                        <button
+                          type="button"
+                          className="icon"
+                          title="Stop watching folder"
+                          onClick={() =>
+                            void api
+                              .removeInboxDir(dir)
+                              .then((next) => {
+                                setInboxDirs(next)
+                                void api
+                                  .inbox()
+                                  .then(setInbox)
+                                  .catch(() => {})
+                              })
+                              .catch((e) => setError(formatError(e, 'Could not remove folder.')))
+                          }
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
+                    ))
                   )}
+                  <button
+                    type="button"
+                    className="secondary smallBtn"
+                    onClick={() =>
+                      void api
+                        .pickInboxDir()
+                        .then((next) => {
+                          setInboxDirs(next)
+                          void api
+                            .inbox()
+                            .then(setInbox)
+                            .catch(() => {})
+                        })
+                        .catch((e) => setError(formatError(e, 'Could not add folder.')))
+                    }
+                  >
+                    <FolderPlus size={15} />
+                    Add recordings folder
+                  </button>
                 </div>
-              )
-            })}
-            <label className="row checkRow whisperGpuRow">
-              <span>Use GPU for Whisper (auto-falls back to CPU)</span>
-              <input
-                type="checkbox"
-                checked={prefs.whisperGpu}
-                onChange={(e) => setPrefs({ ...prefs, whisperGpu: e.target.checked })}
-              />
-            </label>
-          </div>
-          <p className="note">
-            Runs locally to burn captions into videos. Base is more accurate for game voice chat.
-          </p>
+              </div>
+              <div className="captionModelsBox">
+                <div className="captionModelsTitle">Auto captions models</div>
+                {(['tiny', 'base'] as CaptionModelId[]).map((id) => {
+                  const info = captionModel.models[id]
+                  const active = info.ready && captionModel.active === id
+                  return (
+                    <div className="row checkRow modelRow" key={id}>
+                      <label className="modelLabel">
+                        <input
+                          type="radio"
+                          name="captionModel"
+                          checked={active}
+                          disabled={!info.ready}
+                          onChange={() =>
+                            void api
+                              .setCaptionModel(id)
+                              .then(setCaptionModel)
+                              .catch((e) => setError(formatError(e, 'Could not select model.')))
+                          }
+                        />
+                        <span>
+                          {id === 'tiny' ? 'Whisper Tiny' : 'Whisper Base'}
+                          <small className="inlineStatus">
+                            {id === 'tiny' ? 'Fast · ~75 MB' : 'More accurate on noisy comms · ~142 MB'}
+                            {info.ready ? ' · Ready' : ''}
+                          </small>
+                        </span>
+                      </label>
+                      {info.ready ? (
+                        <button
+                          className="secondary smallBtn"
+                          onClick={() =>
+                            void api
+                              .removeCaptions(id)
+                              .then(setCaptionModel)
+                              .catch((e) => setError(formatError(e, 'Could not remove model.')))
+                          }
+                        >
+                          Remove
+                        </button>
+                      ) : (
+                        <button className="secondary smallBtn" onClick={() => void downloadSpeechModel(id)}>
+                          Download
+                        </button>
+                      )}
+                    </div>
+                  )
+                })}
+                <label className="row checkRow whisperGpuRow">
+                  <span>Use GPU for Whisper (auto-falls back to CPU)</span>
+                  <input
+                    type="checkbox"
+                    checked={prefs.whisperGpu}
+                    onChange={(e) => setPrefs({ ...prefs, whisperGpu: e.target.checked })}
+                  />
+                </label>
+              </div>
+              <p className="note">
+                Runs locally to burn captions into videos. Base is more accurate for game voice chat.
+              </p>
+            </div>
+          )}
           <button className="secondary block" onClick={() => setPrefs(defaultPrefs)}>
             Restore defaults
           </button>
           {status?.ready && (
             <small className="about">
               FFmpeg {status.version} ·{' '}
-              {status.source === 'bundled' ? 'included with Gullp!' : 'from this PC'}
+              {status.source === 'bundled' ? 'included with Gullp!' : 'from this computer'}
             </small>
           )}
         </Modal>
@@ -896,7 +940,7 @@ function App({
                     </button>
                     <button
                       className="secondary icon"
-                      title="Copy to clipboard for Discord (Ctrl+V)"
+                      title={`Copy to clipboard for Discord (${modKey}V)`}
                       onClick={() =>
                         void api
                           .copy(item.id)
@@ -905,7 +949,7 @@ function App({
                               setBatchCopiedId(item.id || '')
                               setNotice({
                                 id: performance.now(),
-                                message: 'Copied! Paste into Discord with Ctrl+V',
+                                message: `Copied! Paste into Discord with ${modKey}V`,
                               })
                             } else {
                               setNotice({

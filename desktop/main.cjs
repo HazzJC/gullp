@@ -9,6 +9,7 @@ const {
   nativeImage,
   powerMonitor,
   protocol,
+  screen,
   shell,
 } = require('electron')
 const fs = require('node:fs')
@@ -119,7 +120,23 @@ function writeConfig(patch) {
   return configWrites
 }
 const windowSurface = (dark) => (dark ? '#0b1728' : '#f3f9fb')
-const overlay = (dark) => ({ color: '#00000000', symbolColor: dark ? '#e0ebff' : '#193551', height: 42 })
+let zoom = 1
+const overlay = (dark) => ({
+  color: '#00000000',
+  symbolColor: dark ? '#e0ebff' : '#193551',
+  height: Math.round(42 * zoom),
+})
+// The page is laid out for a window of about 1220 by 845. Grow it on big screens run at 100%, and
+// shrink it a little where Windows scaling leaves less height than the editor needs.
+function fitZoom() {
+  const [width, height] = win.getContentSize()
+  const fit =
+    height < 660 ? Math.max(0.85, height / 672) : Math.max(1, Math.min(1.6, width / 1440, height / 900))
+  zoom = Math.floor(fit * 20 + 0.001) / 20
+  if (win.webContents.getZoomFactor() === zoom) return
+  win.webContents.setZoomFactor(zoom)
+  if (!mac) win.setTitleBarOverlay(overlay(readConfig().dark))
+}
 
 function safeOutputBase(file, suffix) {
   const cleaned = path
@@ -810,7 +827,7 @@ handler('waveform', (trackOrTracks = 0, bins = 400) => {
   return engine.waveform(current.file, current.source, signal, trackOrTracks, bins).catch(() => [])
 })
 task('load', async (signal, report, file) => {
-  if (!file) file = path.join(__dirname, '../assets/Flower.mp4')
+  if (!file) file = path.join(__dirname, '../assets/Snack-time.mp4')
   report('Checking your video', 0)
   const source = await engine.probe(file, signal)
   signal.throwIfAborted()
@@ -853,7 +870,7 @@ task('highlights', (signal, report, trackOrTracks) => {
 // then asks for exactly that export, it is already finished or well on its way.
 const aheadKey = (edit) => {
   // The device follows from the encoder setting, and hardware detection may only just have finished.
-  const { notify, sampleLength, whisperGpu, batchMixTracks, headStart, device, ...rest } = edit
+  const { notify, sampleLength, whisperGpu, batchMixTracks, headStart, animations, device, ...rest } = edit
   return JSON.stringify([current?.id, rest])
 }
 let aheadTurn = 0
@@ -1413,11 +1430,13 @@ app.whenReady().then(async () => {
   planMod = await import('./plan.mjs')
   status = locate()
   protocol.handle('gull', serve)
+  // A 1080p laptop at 150% scaling has about 672 pixels of height, so never ask for more than fits.
+  const area = screen.getPrimaryDisplay().workAreaSize
   win = new BrowserWindow({
-    width: 1220,
-    height: 845,
-    minWidth: 920,
-    minHeight: 680,
+    width: Math.min(1220, area.width),
+    height: Math.min(845, area.height),
+    minWidth: Math.min(920, area.width),
+    minHeight: Math.min(600, area.height),
     show: false,
     title: 'Gullp!',
     backgroundColor: windowSurface(readConfig().dark),
@@ -1458,6 +1477,8 @@ app.whenReady().then(async () => {
     callback(permission === 'fullscreen')
   )
   win.on('focus', () => scheduleInboxRefresh())
+  win.on('resize', fitZoom)
+  win.webContents.on('did-finish-load', fitZoom)
   startInboxWatchers()
   await win.loadFile(index)
 })

@@ -2,7 +2,58 @@ import { useEffect, useLayoutEffect, useRef, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import './motion.css'
 
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
+// Set when the animation setting is off or the system asks for less motion. The styles read it too.
+const calm = () => document.documentElement.hasAttribute('data-calm')
+
+export function useCalm(animations: boolean) {
+  useLayoutEffect(() => {
+    const system = matchMedia('(prefers-reduced-motion: reduce)')
+    const apply = () => document.documentElement.toggleAttribute('data-calm', !animations || system.matches)
+    apply()
+    system.addEventListener('change', apply)
+    return () => system.removeEventListener('change', apply)
+  }, [animations])
+}
+
+// The looping scenery is drawn 30 times a second instead of at the screen's refresh rate, which costs
+// about a third as much, and it holds still while Gullp! isn't the window in use. One-off animations
+// (dialogs, pops, confetti) are left alone, so nothing can get stuck half shown.
+export function useAmbient() {
+  useEffect(() => {
+    let timer = 0
+    let last = 0
+    const loops = () => document.getAnimations().filter((a) => a.effect?.getTiming().iterations === Infinity)
+    const hold = () => loops().forEach((a) => a.playState === 'running' && a.pause())
+    const draw = () => {
+      const now = performance.now()
+      for (const animation of loops()) {
+        if (animation.playState === 'running') animation.pause()
+        animation.currentTime = Number(animation.currentTime) + now - last
+      }
+      last = now
+    }
+    const apply = () => {
+      clearInterval(timer)
+      hold()
+      if (document.hidden || !document.hasFocus()) return
+      last = performance.now()
+      timer = window.setInterval(draw, 1000 / 30)
+    }
+    // Loops that start later are caught here, including while the window is in the background.
+    document.addEventListener('animationstart', hold)
+    document.addEventListener('visibilitychange', apply)
+    addEventListener('focus', apply)
+    addEventListener('blur', apply)
+    apply()
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('animationstart', hold)
+      document.removeEventListener('visibilitychange', apply)
+      removeEventListener('focus', apply)
+      removeEventListener('blur', apply)
+    }
+  }, [])
+}
 
 // Animate a change of scene (landing and editor) or a closing dialog. The update always runs, even
 // when the browser skips the animation.

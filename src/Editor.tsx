@@ -41,6 +41,7 @@ import {
   maxCuts,
 } from '../desktop/plan.mjs'
 import {
+  modKey,
   full,
   formatError,
   mb,
@@ -328,7 +329,9 @@ export function Editor({
   const tracks = source.audioTracks || []
   const tracksKey = p.tracks.join(',')
   const edited = useMemo(
-    () => !same({ ...settings, ...prefs, target: 0 }, { ...initial, target: 0 }),
+    // How the app looks isn't work that could be lost.
+    () =>
+      !same({ ...settings, ...prefs, animations: 0, target: 0 }, { ...initial, animations: 0, target: 0 }),
     [settings, prefs, initial]
   )
   const unsaved = !!output && (!saved || saved.startsWith('Error'))
@@ -550,7 +553,15 @@ export function Editor({
   // Everything that changes the exported file, and nothing else.
   const exportKey = JSON.stringify({
     ...activeEdit,
-    ...{ device: 0, notify: 0, sampleLength: 0, whisperGpu: 0, batchMixTracks: 0, headStart: 0 },
+    ...{
+      device: 0,
+      notify: 0,
+      sampleLength: 0,
+      whisperGpu: 0,
+      batchMixTracks: 0,
+      headStart: 0,
+      animations: 0,
+    },
   })
   const exportedKey = useRef('')
   const [lead, setLead] = useState<{ key: string; value: number }>()
@@ -720,7 +731,7 @@ export function Editor({
       const ok = await api.copy(id)
       if (ok) {
         setCopiedId(id || 'main')
-        setNotice({ id: performance.now(), message: 'Copied! Paste into Discord with Ctrl+V' })
+        setNotice({ id: performance.now(), message: `Copied! Paste into Discord with ${modKey}V` })
         clearTimeout(copyTimer.current)
         copyTimer.current = window.setTimeout(
           () => setCopiedId((prev) => (prev === (id || 'main') ? '' : prev)),
@@ -867,12 +878,17 @@ export function Editor({
           {source.proxy ? ' · Playback copy' : ''}
         </small>
         <div className="history">
-          <button className="icon" title="Undo (Ctrl+Z)" disabled={!canUndo} onClick={() => history(true)}>
+          <button
+            className="icon"
+            title={`Undo (${modKey}Z)`}
+            disabled={!canUndo}
+            onClick={() => history(true)}
+          >
             <Undo2 />
           </button>
           <button
             className="icon"
-            title="Redo (Ctrl+Shift+Z)"
+            title={`Redo (${modKey}Shift+Z)`}
             disabled={!canRedo}
             onClick={() => history(false)}
           >
@@ -1751,7 +1767,7 @@ export function Editor({
                   </div>
                   <button
                     className="secondary icon"
-                    title="Copy to clipboard for Discord (Ctrl+V)"
+                    title={`Copy to clipboard for Discord (${modKey}V)`}
                     onClick={() => void copyFile(part.id)}
                   >
                     {copiedId === part.id ? <Check /> : <Copy />}

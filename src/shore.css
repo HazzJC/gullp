@@ -681,14 +681,12 @@
     opacity: 0;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  .skipper {
-    display: none;
-  }
-  [data-theme='dark'] .lightSweep {
-    opacity: 0.91;
-  }
-  [data-theme='dark'] .lantern {
-    opacity: 0.8;
-  }
+:where(:root[data-calm]) .skipper {
+  display: none;
+}
+:where(:root[data-calm])[data-theme='dark'] .lightSweep {
+  opacity: 0.91;
+}
+:where(:root[data-calm])[data-theme='dark'] .lantern {
+  opacity: 0.8;
 }

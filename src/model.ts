@@ -35,6 +35,7 @@ export type Prefs = {
   keepOriginal: boolean
   batchMixTracks: boolean
   headStart: boolean
+  animations: boolean
 }
 export type CaptionModelId = 'tiny' | 'base'
 export type CaptionSize = 'small' | 'medium' | 'large'
@@ -155,6 +156,7 @@ export const defaultPrefs: Prefs = {
   keepOriginal: true,
   batchMixTracks: false,
   headStart: true,
+  animations: true,
 }
 export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
   start: 0,
@@ -282,3 +284,5 @@ declare global {
     }
   }
 }
+// Shortcut labels. The key handlers accept both.
+export const modKey = globalThis.window?.gull?.platform === 'darwin' ? '⌘' : 'Ctrl+'

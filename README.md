@@ -148,7 +148,7 @@ The default is H.264/AAC in MP4, which plays everywhere in Discord. Other codecs
 
 Once your settings have been still for a moment and playback is paused, Gullp! quietly starts the export in the background, so it is often done by the time you click Compress. Change anything and it starts again. It skips slow exports and laptops on battery, and you can turn it off in Settings > Head start.
 
-On first launch, Gullp! tests which encoders your machine supports, remembers the answer, and picks dedicated GPU first, then integrated GPU, then CPU. You can change this in Settings > Encoder. GPU encoding is much faster, while 2-pass CPU encoding can keep slightly sharper detail at very small file sizes. If a GPU encoder refuses a clip (for example, a very narrow crop), Gullp! falls back to CPU and tells you.
+On first launch, Gullp! tests which encoders your machine supports, remembers the answer, and picks dedicated GPU first, then integrated GPU, then CPU. You can change this in Settings > Advanced > Encoder. GPU encoding is much faster, while 2-pass CPU encoding can keep slightly sharper detail at very small file sizes. If a GPU encoder refuses a clip (for example, a very narrow crop), Gullp! falls back to CPU and tells you.
 
 | Hardware | Encoder | Codecs |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ Gullp! accepts MP4, MOV, MKV, WebM, AVI, WMV, and MPEG files. It keeps the main 
 ## License and credits
 
 - Bundled FFmpeg is GPL-licensed: [Gyan's full shared build](https://github.com/GyanD/codexffmpeg) on Windows and [Martin Riedl's static builds](https://ffmpeg.martin-riedl.de) on macOS. `LICENSE.txt` and `SOURCE.txt` ship beside the binaries. Sharing Gullp! publicly means following FFmpeg's GPL terms.
-- Sample video: [flower.mp4](https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4) from MDN's CC0 video examples.
+- Sample video: a 3D herring gull modelled and animated in [scripts/sample_scene.py](scripts/sample_scene.py), rendered with Blender by `node scripts/sample.mjs`, with synthesised sound.
 - Font: [DM Sans](https://fonts.google.com/specimen/DM+Sans) under the SIL Open Font License.
 - Seagull crew: original low-poly models and animations using [Low-poly Seagull by anadaren](https://sketchfab.com/3d-models/7f16c26621d4475a8ae4e2603286a3e1) as reference. The harbour artwork and app logo are original SVGs.
 

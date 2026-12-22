@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import { ZoomIn, ZoomOut } from 'lucide-react'
 import { clamp } from '../desktop/plan.mjs'
-import { time, type Edit, type Source, type Crop } from './model'
+import { modKey, time, type Edit, type Source, type Crop } from './model'
 import { Worker, Burst } from './Crew'
 
 export function CropBox({ crop, update }: { crop: Crop; update: (c: Crop) => void }) {
@@ -443,7 +443,7 @@ export function Timeline({
           />
         </label>
         <div className="timelineTools">
-          <div className="timelineZoom" title="Timeline zoom (or Ctrl+scroll)">
+          <div className="timelineZoom" title={`Timeline zoom (or ${modKey}scroll)`}>
             <button
               type="button"
               title="Zoom out timeline"

@@ -143,7 +143,8 @@ footer span,
 .actions {
   app-region: no-drag;
   gap: 12px;
-  margin-right: max(0px, calc(153px - var(--inset)));
+  /* Clear of the window buttons, whatever the zoom. */
+  margin-right: max(0px, calc(100vw - env(titlebar-area-width, calc(100vw - 138px)) + 15px - var(--inset)));
 }
 .help {
   font-size: 14px;
@@ -176,6 +177,8 @@ footer span,
   width: 100%;
   height: 100%;
   z-index: -1;
+  /* A layer of its own, so things moving in front of the harbour don't repaint it. */
+  will-change: transform;
 }
 .drop.drag:after {
   content: '';
@@ -326,13 +329,11 @@ h1 {
     transform: translateX(-0.7px);
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .landing :is(.choose button, .preset:not(.active, .custom)):hover:not(:active) {
-    transform: translateY(-2px);
-  }
-  .landing .preset:not(.active, .custom):hover {
-    box-shadow: 0 4px 10px #19394a18;
-  }
+:where(:root:not([data-calm])) .landing :is(.choose button, .preset:not(.active, .custom)):hover:not(:active) {
+  transform: translateY(-2px);
+}
+:where(:root:not([data-calm])) .landing .preset:not(.active, .custom):hover {
+  box-shadow: 0 4px 10px #19394a18;
 }
 .editor {
   max-width: 1500px;
@@ -630,13 +631,13 @@ progress::-webkit-progress-value {
     height: 16px;
   }
 }
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *:before,
-  *:after {
-    animation: none !important;
-    transition: none !important;
-  }
+:root[data-calm],
+:root[data-calm] *,
+:root[data-calm] *:before,
+:root[data-calm] *:after,
+:root[data-calm] dialog::backdrop {
+  animation: none !important;
+  transition: none !important;
 }
 :root[data-platform='darwin'] header {
   padding-left: max(var(--inset), 92px);
@@ -914,4 +915,49 @@ dialog:has(.checkRow) .about {
 .batchErrorRow small {
   display: block;
   opacity: 0.85;
+}
+
+/* Settings: everyday switches first, the rest behind a second tab */
+.settingsTabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 10px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+}
+.settingsTabs button[aria-selected='true'],
+.settingsTabs button[aria-selected='true']:hover {
+  background: var(--tide) !important;
+  color: #fff;
+}
+[data-theme='dark'] .settingsTabs button[aria-selected='true'] {
+  color: #0b1728;
+}
+
+/* Short windows, such as a 1080p laptop at 150% scaling: keep Compress on screen. */
+@media (max-height: 700px) {
+  header {
+    height: 56px;
+  }
+  .drop {
+    min-height: 400px;
+  }
+  .editor .compact {
+    display: none;
+  }
+  .editor .stage {
+    height: calc(100vh - 409px);
+  }
+}
+
+/* Taller windows: allow for the header growing with the screen, so the editor never just overflows. */
+@media (min-height: 761px) {
+  .editor .stage {
+    height: clamp(222px, calc(100vh - 369px - clamp(70px, 9.5vh, 92px)), 62vh);
+  }
+  .editor .workshop.compact {
+    height: clamp(52px, calc(100vh - 752px), 112px);
+  }
 }
