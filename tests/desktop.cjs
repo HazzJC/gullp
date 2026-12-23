@@ -472,6 +472,10 @@ test('head start, batch order and remembered hardware', async (t) => {
       [...clips, clips[1]]
     )
     assert.deepEqual(
+      results.flatMap((r) => r.error || []),
+      []
+    )
+    assert.deepEqual(
       results.map((r) => r.name),
       ['clip0-gullp.mp4', 'clip1-gullp.mp4', 'clip2-gullp.mp4', 'clip3-gullp.mp4', 'clip1-gullp-2.mp4']
     )

@@ -627,6 +627,7 @@ Section
   ${If} $Installed != ""
     RMDir /r "$INSTDIR\resources\app"
     RMDir /r "$INSTDIR\resources\ffmpeg"
+    RMDir /r "$INSTDIR\resources\speech"
     RMDir /r "$INSTDIR\locales"
   ${EndIf}
   SetOutPath "$INSTDIR\resources\app"
@@ -638,6 +639,9 @@ Section
   SetOutPath "$INSTDIR\resources\ffmpeg"
   ${Say} "Bolting down the video press"
   File /r "${APP}\resources\ffmpeg\*"
+  SetOutPath "$INSTDIR\resources\speech"
+  ${Say} "Teaching the gulls to listen"
+  File /r "${APP}\resources\speech\*"
   SetOutPath "$INSTDIR"
   ${Say} "Tidying the dock"
   WriteUninstaller "$INSTDIR\Uninstall.exe"

@@ -1268,6 +1268,19 @@ export async function encode(file, source, request, output, previewAt, signal, r
     ]
     let rate = p.bitrate
     let hasPass1 = false
+    let capped = false
+    const switchToCpu = () => {
+      device = 'cpu'
+      fallback = true
+      hasPass1 = false
+      edit = { ...edit, device: 'cpu' }
+      whole = plan(source, edit)
+      const replanned = part ? plan(source, edit, sliceSpans(whole.spans, part.index, part.total)) : whole
+      if (replanned.valid) {
+        p = replanned
+        rate = p.bitrate
+      }
+    }
     for (let attempt = 0; attempt < 3; attempt++) {
       const encoder = info[device]
       const passes = qualityMode || device !== 'cpu' ? [0] : hasPass1 && attempt > 0 ? [2] : [1, 2]
@@ -1306,6 +1319,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
             basicGpu,
             workload,
           })
+          if (capped) vOpts.push('-maxrate', Math.round(rate * 1.5) + 'k', '-bufsize', rate * 2 + 'k')
           await run('ffmpeg', encodeArgs(encoder, rate, pass, sound, vOpts, output), signal, update, {
             cwd: logs,
           })
@@ -1340,16 +1354,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
         }
         // A GPU can refuse a size or run out of sessions. Re-plan and retry on the CPU.
         if (device !== 'cpu' && isHardwareEncoderError(error)) {
-          device = 'cpu'
-          fallback = true
-          hasPass1 = false
-          edit = { ...edit, device: 'cpu' }
-          whole = plan(source, edit)
-          const replanned = part ? plan(source, edit, sliceSpans(whole.spans, part.index, part.total)) : whole
-          if (replanned.valid) {
-            p = replanned
-            rate = p.bitrate
-          }
+          switchToCpu()
           attempt--
           continue
         }
@@ -1437,7 +1442,25 @@ export async function encode(file, source, request, output, previewAt, signal, r
           captionsEmpty,
         }
       }
-      rate = Math.floor(rate - ((size - limit * 0.95) * 8) / seconds / 1000)
+      // Take off the excess. When an encoder lands far above the rate it was given, as on a short, noisy
+      // clip, that would take off too much. Hold x264 and x265 to the rate with a cap, and for the rest
+      // scale the rate by the same share.
+      const videoKbps = (bytes) => Math.max(0, (bytes * 8) / seconds / 1000 - (p.sound || 0))
+      const got = videoKbps(size)
+      const want = videoKbps(limit * 0.95)
+      if (!capped && got > rate * 1.5 && /^libx26[45]$/.test(info[device])) {
+        capped = true
+        continue
+      }
+      rate = Math.floor(Math.max(rate - (got - want), (rate * want) / Math.max(1, got)))
+      // Single-pass GPU encoders can miss a small target on a short, busy clip. Two CPU passes won't.
+      if (device !== 'cpu' && (rate < 24 || attempt === 2)) {
+        hwdec = null
+        layout = audioLayout
+        switchToCpu()
+        attempt = -1
+        continue
+      }
       if (rate < 24) break
     }
     throw Error('This size is too tight. Shorten the clip, mute audio or raise the target.')

@@ -1330,3 +1330,16 @@ test(
     assert.notEqual(speakerOf(/helmet/i), whole.cues[0].speaker)
   }
 )
+
+test('short, noisy clips still fit when the encoder lands far over its rate', async (t) => {
+  const file = await fixture(t)
+  const input = file('noise.mp4')
+  generate(
+    ...['-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=2,noise=alls=20:allf=t'],
+    ...['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '16', input]
+  )
+  const s = await probe(input)
+  const settings = { ...edit, end: s.duration, target: 1, encoder: 'cpu', keepOriginal: false }
+  const { bytes } = await encode(input, s, settings, file('out.mp4'), null, undefined, ignore)
+  assert.ok(bytes <= 1e6 && bytes > 5e5, `${bytes} bytes`)
+})
