@@ -183,6 +183,16 @@ if (!gotLock) {
       pendingOpenFile = file
     }
   })
+  // Finder's Open With, and videos dropped on the Dock icon. This can arrive before the window exists.
+  app.on('open-file', (event, file) => {
+    event.preventDefault()
+    if (!videoExtSet.has(path.extname(file).toLowerCase())) return
+    if (win?.isVisible()) {
+      if (win.isMinimized()) win.restore()
+      win.focus()
+      win.webContents.send('open-file', file)
+    } else pendingOpenFile = file
+  })
 }
 
 function url(file) {
@@ -1497,7 +1507,7 @@ ipcMain.on('drag', (event, id) => {
 app.whenReady().then(async () => {
   if (!gotLock) return
   registerAppIdentity()
-  pendingOpenFile = extractVideoArg(process.argv)
+  pendingOpenFile ||= extractVideoArg(process.argv)
   engine = await import('./engine.mjs')
   srt = await import('./srt.mjs')
   captions = await import('./captions.mjs')

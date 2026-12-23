@@ -8,12 +8,12 @@
 
 <p align="center">
   Free desktop app that compresses videos to fit Discord's upload limits.<br />
-  Runs locally on Windows with FFmpeg bundled in. macOS support is in progress.
+  Runs locally on Windows and macOS with FFmpeg bundled in.
 </p>
 
 <p align="center">
   <a href="https://github.com/HazzJC/gullp/releases/latest">
-    <img src="https://img.shields.io/badge/Download_for_Windows-007d82?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" />
+    <img src="https://img.shields.io/badge/Download_for_Windows_and_Mac-007d82?style=for-the-badge" alt="Download for Windows and Mac" />
   </a>
   &nbsp;
   <a href="https://hazzjc.github.io/gullp/">
@@ -29,7 +29,7 @@
     <img src="https://img.shields.io/github/downloads/HazzJC/gullp/total?label=Downloads&color=006b8b" alt="Total downloads" />
   </a>
   <img src="https://img.shields.io/badge/Platform-Windows_10%2F11-blue" alt="Windows 10/11" />
-  <img src="https://img.shields.io/badge/macOS-In_Progress-lightgrey" alt="macOS in progress" />
+  <img src="https://img.shields.io/badge/macOS-Apple_Silicon_%26_Intel-lightgrey" alt="macOS, Apple Silicon and Intel" />
 </p>
 
 <p align="center">
@@ -56,13 +56,13 @@
     </td>
     <td width="50%" valign="top">
       <h3>macOS</h3>
-      <p>In progress. Prebuilt macOS downloads are not published yet.</p>
+      <p>New in v1.3.0. A disk image with FFmpeg 9.1 bundled inside: <code>mac-arm64</code> for Apple Silicon (M1 or newer), <code>mac-x64</code> for Intel.</p>
       <p>
-        <a href="#build-from-source">
-          <img src="https://img.shields.io/badge/Build_from_Source-556b78?style=for-the-badge" alt="Build from Source" />
+        <a href="https://github.com/HazzJC/gullp/releases/latest">
+          <img src="https://img.shields.io/badge/Download_Latest-007d82?style=for-the-badge" alt="Download the latest version" />
         </a>
       </p>
-      <p><sub>Apple Silicon and Intel FFmpeg fetch targets are included in the repo for testing.</sub></p>
+      <p><sub>Open the <code>.dmg</code> and drag Gullp! into Applications. Gullp! isn't signed with Apple, so macOS blocks it the first time: go to System Settings > Privacy &amp; Security and choose Open Anyway.</sub></p>
     </td>
   </tr>
 </table>
@@ -183,7 +183,7 @@ Speaker detection tells up to eight people apart and gives each their own colour
 
 ## Build from source
 
-Requires Node.js 24+ on Windows. The first run downloads FFmpeg 9.1 into `vendor/ffmpeg` and the speech engine into `vendor/speech`, and checks their SHA-256 hashes.
+Requires Node.js 24+ on Windows or a Mac. The first run downloads FFmpeg 9.1 into `vendor/ffmpeg` and the speech engine into `vendor/speech`, and checks their SHA-256 hashes.
 
 The speech engine is a nightly build, because speaker detection is newer than the latest sherpa-onnx release. Nightly files are replaced every day, so keep the copies in `vendor/archives`: a fresh checkout needs them to build with Parakeet. `scripts/speech.mjs` explains how to move to a release once there is one.
 
@@ -202,11 +202,15 @@ Download FFmpeg or the speech engine directly, or for macOS:
 
 ```powershell
 npm.cmd run ffmpeg
-npm.cmd run ffmpeg -- --target darwin-arm64   # or darwin-x64 (untested)
+npm.cmd run ffmpeg -- --target darwin-arm64   # or darwin-x64
 npm.cmd run speech -- --target darwin-arm64
 ```
 
 The installer is built with [NSIS](https://nsis.sourceforge.io), which is downloaded into `vendor/nsis` and checked in the same way. Its scenes are rendered from the app's own seagull crew. `node scripts/installer.mjs --fast` skips the strong compression while you try changes. For unattended installs use `/S`, with `/D=C:\path` last to pick the folder.
+
+On a Mac, use `npm` instead of `npm.cmd`. `npm run package` builds `release/Gullp.app` and `npm run installer` builds `release/Gullp-<version>-mac-<arch>.dmg`, for the kind of processor it runs on. The disk image needs Python 3.11 or newer. [mac.yml](.github/workflows/mac.yml) builds and tests both kinds on GitHub, for every version tag or when run by hand, and attaches the disk images to the run.
+
+To include captions in the engine tests, download the models once with `node scripts/models.mjs vendor/models` (740 MB) and set `GULLP_MODELS` to that folder.
 
 Re-render the 3D seagull animations with Blender 5:
 

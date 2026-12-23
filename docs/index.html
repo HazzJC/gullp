@@ -6,7 +6,7 @@
     <title>Gullp! | Shrink videos for Discord, right on your PC</title>
     <meta
       name="description"
-      content="A free Windows app (macOS in progress) that shrinks videos to fit Discord's upload limits. Trim, crop, compare before and after, and drag straight into chat."
+      content="A free Windows and Mac app that shrinks videos to fit Discord's upload limits. Trim, crop, compare before and after, and drag straight into chat."
     />
     <meta property="og:title" content="Gullp! | Shrink videos for Discord, right on your PC" />
     <meta
@@ -71,9 +71,9 @@
           <div class="hero-head">
             <div class="eyebrow">
               <span class="eyebrow-dot" aria-hidden="true"></span>
-              v1.2.1 · Free Windows app · macOS in progress · Works offline
+              v1.3.0 · Free for Windows and Mac · Works offline
             </div>
-            <h1>Shrink videos to fit Discord, right on your PC.</h1>
+            <h1>Shrink videos to fit Discord, right on your computer.</h1>
             <p class="hero-sub">
               Gullp! is a simple desktop video compressor with a small crew of animated seagulls.
               Pick 20, 50, or 1000 MB, trim out the boring bits, check how it looks side by side,
@@ -81,7 +81,7 @@
             </p>
             <div class="hero-cta">
               <a class="btn btn-primary" href="https://github.com/HazzJC/gullp/releases/latest" target="_blank" rel="noopener">
-                Download for Windows
+                Download for Windows or Mac
               </a>
               <a class="btn btn-secondary" href="#demo">Watch the demo</a>
               <a
@@ -126,53 +126,53 @@
       <section class="block" id="new">
         <div class="wrap">
           <div class="section-head">
-            <h2>New in v1.2.0</h2>
+            <h2>New in v1.3.0</h2>
             <p>
-              A Windows installer, much faster NVIDIA exports, and a lot more life on screen.
-              <a href="https://github.com/HazzJC/gullp/releases/tag/v1.2.0" target="_blank" rel="noopener">Read the full release notes</a>.
+              Captions that know who is talking, Gullp! for Mac, and cleaner exports.
+              <a href="https://github.com/HazzJC/gullp/releases/tag/v1.3.0" target="_blank" rel="noopener">Read the full release notes</a>.
             </p>
           </div>
           <div class="feat-grid">
             <article class="feat-card">
-              <h3>A proper installer</h3>
+              <h3>Captions, rebuilt</h3>
               <p>
-                One page, one button, and the seagull crew for company. It installs for your account
-                only, so there's no admin prompt.
+                A new speech model gets far more words right than before, and still runs entirely on
+                your computer.
               </p>
             </article>
             <article class="feat-card">
-              <h3>Up to 2.6× faster on NVIDIA</h3>
+              <h3>A colour for each person</h3>
               <p>
-                A lighter first pass and GPU decoding cut a one minute 1080p60 clip to 10 MB from 12
-                seconds to under 5 on our test laptop.
+                Gullp! tells voices apart, gives each one a colour, and labels your own mic track
+                "You". Rename or recolour anyone.
               </p>
             </article>
             <article class="feat-card">
-              <h3>Head start</h3>
+              <h3>Captions on the video</h3>
               <p>
-                Once your settings settle, the export begins in the background, so it can be finished
-                by the time you click Compress.
+                See captions on the player as you edit, just as they will be burned in. Your fixes stay
+                when you trim, cut or change the speed.
               </p>
             </article>
             <article class="feat-card">
-              <h3>No more warm-up</h3>
+              <h3>Gullp! for Mac</h3>
               <p>
-                Gullp! remembers what your hardware can do, so your first export no longer waits for a
-                check at every launch.
+                A disk image for Apple Silicon and one for Intel, with FFmpeg inside. Open it, drag
+                Gullp! across, done.
               </p>
             </article>
             <article class="feat-card">
-              <h3>Faster batches</h3>
+              <h3>Smoother 30 fps</h3>
               <p>
-                With a GPU encoder, Gullp! compresses three videos side by side, and shows how much
-                each one shrank.
+                60 fps recordings now keep an even pace when they're exported at 30 fps, without the
+                old judder.
               </p>
             </article>
             <article class="feat-card">
-              <h3>Livelier than ever</h3>
+              <h3>Discord's current limits</h3>
               <p>
-                Screens morph into each other, a gull flies along the progress bar, and finished
-                exports get confetti.
+                Presets are now 20, 50 and 1000 MB, and Intel graphics exports play
+                everywhere.
               </p>
             </article>
           </div>
@@ -424,7 +424,7 @@
           <div class="section-head">
             <h2>Run or build from source</h2>
             <p>
-              Needs Node.js 24+ on Windows. The first run downloads FFmpeg 9.1 into
+              Needs Node.js 24+ on Windows or a Mac. The first run downloads FFmpeg 9.1 into
               <code>vendor/ffmpeg</code> automatically and verifies its file hash.
             </p>
           </div>
@@ -447,8 +447,8 @@ npm.cmd run capture  # refresh the screenshots and demo</code></pre>
               <h3>Packaging and credits</h3>
               <p>
                 <code>npm run package</code> creates a ready-to-run Windows folder at
-                <code>release\Gullp\Gullp.exe</code> with FFmpeg bundled inside
-                <code>resources\ffmpeg</code>.
+                <code>release\Gullp\Gullp.exe</code>, or <code>release/Gullp.app</code> on a Mac, with
+                FFmpeg bundled inside. <code>npm run installer</code> builds the installer for either.
               </p>
               <p>
                 The bundled FFmpeg is GPL-licensed (Gyan's full shared build on Windows and Martin
@@ -472,7 +472,7 @@ npm.cmd run capture  # refresh the screenshots and demo</code></pre>
         </div>
         <div class="footer-links">
           <a href="https://github.com/HazzJC/gullp/releases/latest" target="_blank" rel="noopener">Download</a>
-          <a href="https://github.com/HazzJC/gullp/releases/tag/v1.2.1" target="_blank" rel="noopener">Release notes</a>
+          <a href="https://github.com/HazzJC/gullp/releases/tag/v1.3.0" target="_blank" rel="noopener">Release notes</a>
           <a href="https://github.com/HazzJC/gullp" target="_blank" rel="noopener">
             GitHub
           </a>

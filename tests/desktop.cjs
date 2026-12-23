@@ -6,7 +6,10 @@ const path = require('node:path')
 const test = require('node:test')
 
 const packaged = process.argv.includes('--packaged')
-const executablePath = packaged ? path.resolve('release/Gullp/Gullp.exe') : require('electron')
+const executablePath = packaged
+  ? process.env.GULLP_APP ||
+    path.resolve(process.platform === 'darwin' ? 'release/Gullp.app/Contents/MacOS/Gullp' : 'release/Gullp/Gullp.exe')
+  : require('electron')
 const env = { ...process.env }
 // The page behind a dialog stays inert until its closing animation has begun, about a frame later.
 const closed = (page) => page.locator('dialog').waitFor({ state: 'detached' })

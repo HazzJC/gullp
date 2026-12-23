@@ -1,4 +1,5 @@
 // Builds release/Gullp-Setup-<version>.exe from release/Gullp. `npm run installer` packages the app first.
+// On a Mac it builds the disk image in scripts/dmg.mjs instead.
 // Usage: node scripts/installer.mjs [--fast]   (--fast compresses lightly and reuses the art, for trying changes)
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
@@ -7,6 +8,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
+import { buildDmg } from './dmg.mjs'
 import { ensure } from './ffmpeg.mjs'
 import { ensureNsis } from './nsis.mjs'
 
@@ -69,7 +71,11 @@ async function fileList() {
   return file
 }
 
-if (process.platform !== 'win32') throw Error('Build the installer on Windows.')
+if (process.platform === 'darwin') {
+  await buildDmg()
+  process.exit()
+}
+if (process.platform !== 'win32') throw Error('Build the installer on Windows or macOS.')
 if (!existsSync(path.join(app, 'Gullp.exe'))) throw Error('Run `npm run package` first.')
 const packed = JSON.parse(await readFile(path.join(app, 'resources/app/package.json'), 'utf8'))
 if (packed.version !== pkg.version)

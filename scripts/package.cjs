@@ -1,3 +1,4 @@
+const { execFileSync } = require('node:child_process')
 const fs = require('node:fs')
 const path = require('node:path')
 const { Resvg } = require('@resvg/resvg-js')
@@ -23,7 +24,39 @@ const languages = ['en-GB.pak', 'en-US.pak']
 
 const appFiles = ['desktop', 'dist', 'assets', 'package.json']
 
-// Unsigned and untested: a starting point for the Mac build. Run it on a Mac.
+const run = (command, ...args) => execFileSync(command, args, { stdio: 'inherit' })
+
+const drawIcon = (size) =>
+  sharp(
+    new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: size } }).render().asPng()
+  )
+    .resize(size, size, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
+    .png()
+    .toBuffer()
+
+// Mac icons sit on a rounded tile. Recent versions of macOS shrink any that don't onto a grey one.
+async function macIcon(file) {
+  const tile = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024">
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#7fd6e4"/><stop offset="1" stop-color="#eaf7f6"/></linearGradient>
+    <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#sky)"/></svg>`)
+  const whole = await sharp(tile)
+    .composite([{ input: await drawIcon(640), gravity: 'centre' }])
+    .png()
+    .toBuffer()
+  const set = path.resolve('release/Gullp.iconset')
+  fs.rmSync(set, { recursive: true, force: true })
+  fs.mkdirSync(set, { recursive: true })
+  for (const size of [16, 32, 128, 256, 512])
+    for (const scale of [1, 2])
+      await sharp(whole)
+        .resize(size * scale)
+        .toFile(path.join(set, `icon_${size}x${size}${scale === 2 ? '@2x' : ''}.png`))
+  run('iconutil', '-c', 'icns', set, '-o', file)
+  fs.rmSync(set, { recursive: true, force: true })
+}
+
+// Not signed by Apple, which needs a paid developer account, so macOS asks people to allow it once.
+// Run this on a Mac. It builds for the kind of processor it runs on.
 async function buildMac() {
   const bundle = path.resolve('release/Gullp.app')
   fs.rmSync(bundle, { recursive: true, force: true })
@@ -37,15 +70,53 @@ async function buildMac() {
   fs.mkdirSync(dest, { recursive: true })
   for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
   await bundleTools(resources)
+  fs.writeFileSync(path.join(dest, 'assets/icon.png'), await drawIcon(256))
+  fs.rmSync(path.join(resources, 'electron.icns'), { force: true })
+  await macIcon(path.join(resources, 'Gullp.icns'))
+  // The helper apps keep Electron's name, which is where Electron looks for them.
+  fs.renameSync(path.join(bundle, 'Contents/MacOS/Electron'), path.join(bundle, 'Contents/MacOS/Gullp'))
   const plist = path.join(bundle, 'Contents/Info.plist')
-  fs.writeFileSync(
-    plist,
-    fs
-      .readFileSync(plist, 'utf8')
-      .replace(/(<key>CFBundleName<\/key>\s*<string>)[^<]*/, '$1Gullp!')
-      .replace(/(<key>CFBundleDisplayName<\/key>\s*<string>)[^<]*/, '$1Gullp!')
-      .replace(/(<key>CFBundleIdentifier<\/key>\s*<string>)[^<]*/, '$1app.gullp')
-  )
+  const info = {
+    CFBundleName: appName,
+    CFBundleDisplayName: appName,
+    CFBundleExecutable: 'Gullp',
+    CFBundleIdentifier: 'app.gullp',
+    CFBundleIconFile: 'Gullp.icns',
+    CFBundleShortVersionString: pkg.version,
+    CFBundleVersion: pkg.version,
+    LSApplicationCategoryType: 'public.app-category.video',
+    NSDesktopFolderUsageDescription: 'Gullp! looks for new screen recordings on your desktop.',
+    // Offer Gullp! under Open With for videos, without becoming the default player.
+    CFBundleDocumentTypes: [
+      {
+        CFBundleTypeName: 'Video',
+        CFBundleTypeRole: 'Viewer',
+        LSHandlerRank: 'Alternate',
+        LSItemContentTypes: ['public.movie'],
+      },
+    ],
+  }
+  for (const [key, value] of Object.entries(info))
+    run(
+      'plutil',
+      '-replace',
+      key,
+      ...(typeof value === 'string' ? ['-string', value] : ['-json', JSON.stringify(value)]),
+      plist
+    )
+  // Changing the app broke Electron's signature, and Apple Silicon won't run an app without a valid one.
+  const programs = [
+    ...['ffmpeg/ffmpeg', 'ffmpeg/ffprobe', 'speech/lib/libonnxruntime.dylib'],
+    ...['speech/bin/sherpa-onnx-offline', 'speech/bin/sherpa-onnx-online-speaker-diarization'],
+  ]
+  for (const file of programs.map((name) => path.join(resources, name)))
+    try {
+      execFileSync('codesign', ['--verify', '--strict', file], { stdio: 'ignore' })
+    } catch {
+      run('codesign', '--force', '--sign', '-', file)
+    }
+  run('codesign', '--force', '--deep', '--sign', '-', bundle)
+  run('codesign', '--verify', '--deep', '--strict', bundle)
   console.log('Built ' + bundle)
 }
 
@@ -65,12 +136,7 @@ async function build() {
   fs.mkdirSync(dest, { recursive: true })
   for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
   await bundleTools(path.join(output, 'resources'))
-  const png = await sharp(
-    new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: 256 } }).render().asPng()
-  )
-    .resize(256, 256, { fit: 'contain', background: { r: 0, g: 0, b: 0, alpha: 0 } })
-    .png()
-    .toBuffer()
+  const png = await drawIcon(256)
   fs.writeFileSync(path.join(dest, 'assets/icon.png'), png)
   const icon = await pngToIco(png)
   fs.writeFileSync('release/Gullp.ico', icon) // For the installer.

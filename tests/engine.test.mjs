@@ -1272,7 +1272,7 @@ const runtime = fileURLToPath(
 )
 test(
   'speech becomes captions, and widening the trim keeps speakers and edits',
-  { skip: !models || process.platform !== 'win32' || !existsSync(runtime) },
+  { skip: !models || !['win32', 'darwin'].includes(process.platform) || !existsSync(runtime) },
   async (t) => {
     const file = await fixture(t)
     const lines = [
@@ -1281,18 +1281,26 @@ test(
       [0, 'Okay, but hurry up, because the circle is closing soon.'],
       [1, 'I found a helmet, so now we can go and win this game.'],
     ]
-    const script =
-      'Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer;' +
-      '$v = @($s.GetInstalledVoices() | Where-Object Enabled); if ($v.Count -lt 2) { exit };' +
-      lines
-        .map(
-          ([who, text], i) =>
-            `$s.SelectVoice($v[${who}].VoiceInfo.Name); $s.SetOutputToWaveFile('${file(`line${i}.wav`)}'); $s.Speak('${text}');`
-        )
-        .join('') +
-      '$s.Dispose()'
-    execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true })
-    if (!existsSync(file('line0.wav'))) return t.skip('needs two Windows voices')
+    if (process.platform === 'darwin')
+      for (const [i, [who, text]] of lines.entries())
+        execFileSync('say', [
+          ...['-v', who ? 'Daniel' : 'Samantha', '--data-format=LEI16@22050'],
+          ...['-o', file(`line${i}.wav`), text],
+        ])
+    else {
+      const script =
+        'Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer;' +
+        '$v = @($s.GetInstalledVoices() | Where-Object Enabled); if ($v.Count -lt 2) { exit };' +
+        lines
+          .map(
+            ([who, text], i) =>
+              `$s.SelectVoice($v[${who}].VoiceInfo.Name); $s.SetOutputToWaveFile('${file(`line${i}.wav`)}'); $s.Speak('${text}');`
+          )
+          .join('') +
+        '$s.Dispose()'
+      execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true })
+      if (!existsSync(file('line0.wav'))) return t.skip('needs two Windows voices')
+    }
     const input = file('talk.mp4')
     generate(
       ...lines.flatMap((_, i) => ['-i', file(`line${i}.wav`)]),

@@ -1,0 +1,76 @@
+# Builds the Mac installers for Apple Silicon and Intel, and tests the installed app on both.
+# The disk images are attached to the run, ready to add to a release:
+#   gh run download <run id> --dir release/mac
+name: Mac installer
+
+on:
+  push:
+    branches: [mac-test]
+    tags: ['v*']
+    paths-ignore: ['docs/**', '**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      # The speech engine is a nightly build that its authors replace every day, so keep our copy.
+      - uses: actions/cache@v6
+        with:
+          path: vendor/archives
+          key: speech-${{ matrix.arch }}-${{ hashFiles('scripts/speech.mjs') }}
+      - uses: actions/cache@v6
+        with:
+          path: vendor/models
+          key: models-${{ hashFiles('desktop/srt.mjs') }}
+          enableCrossOsArchive: true
+      - run: npm ci
+      - run: npm run ffmpeg
+      - run: npm run speech
+      - run: node scripts/models.mjs vendor/models
+      - name: Engine tests, including captions
+        run: npm test
+        env:
+          GULLP_MODELS: ${{ github.workspace }}/vendor/models
+      - name: Build the installer
+        run: npm run installer
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Gullp-mac-${{ matrix.arch }}
+          path: release/*.dmg
+          compression-level: 0
+          if-no-files-found: error
+      - name: Install from the disk image
+        run: |
+          hdiutil attach release/*.dmg -mountpoint /Volumes/Gullp -nobrowse
+          ls -la /Volumes/Gullp
+          cp -R /Volumes/Gullp/Gullp.app /Applications/
+          hdiutil detach /Volumes/Gullp
+          codesign --verify --deep --strict --verbose=2 /Applications/Gullp.app
+          lipo -archs /Applications/Gullp.app/Contents/MacOS/Gullp
+      - name: Test the installed app
+        run: node tests/desktop.cjs --packaged
+        env:
+          GULLP_APP: /Applications/Gullp.app/Contents/MacOS/Gullp
