@@ -28,6 +28,7 @@ import '@fontsource-variable/dm-sans'
 import './style.css'
 import icon from '../assets/icon.svg'
 import { codecs, devices, pickDevice } from '../desktop/plan.mjs'
+import { captionModels, speakerModel } from '../desktop/srt.mjs'
 import { Shore } from './Gulls'
 import { HomeCrew, Processing, Worker } from './Crew'
 import { Confirm, Modal, Targets, Toast, type Notice } from './common'
@@ -39,6 +40,7 @@ import {
   formatError,
   init,
   mb,
+  roughMb,
   time,
   defaultPrefs,
   modKey,
@@ -74,13 +76,27 @@ function readPrefs(): Prefs {
     return defaultPrefs
   }
 }
+const defaultSize = 20
 function readSize(fallback?: number): number {
   try {
     const raw = localStorage.getItem('lastTarget')
     const saved = raw && raw.trim() ? Number(raw) : Number(fallback)
-    return Number.isFinite(saved) && saved >= 0.1 && saved <= 100000 ? saved : 10
+    return Number.isFinite(saved) && saved >= 0.1 && saved <= 100000 ? saved : defaultSize
   } catch {
-    return 10
+    return defaultSize
+  }
+}
+// Discord Free allowed 10 MB until August 2026. Move anyone who was on that preset to the new limit
+// once. Choosing 10 again after that sticks.
+function upgradeSize(saved?: number) {
+  try {
+    if (localStorage.getItem('discordLimits') === '2026') return saved
+    localStorage.setItem('discordLimits', '2026')
+    if (Number(localStorage.getItem('lastTarget') ?? saved) !== 10) return saved
+    localStorage.setItem('lastTarget', String(defaultSize))
+    return defaultSize
+  } catch {
+    return saved
   }
 }
 // Quick jobs finish before a dialog would be readable, so only show one when there's a real wait.
@@ -95,6 +111,34 @@ function Busy(busy: { label: string; value: number; detail?: string }) {
     <Modal title={busy.label}>
       <Processing {...busy} cancel={() => api.cancel()} />
     </Modal>
+  )
+}
+const missingModel = { supported: true, ready: false, size: 0 }
+const noModels: ModelStatus = {
+  ready: false,
+  active: 'parakeet',
+  models: { parakeet: missingModel, base: missingModel, tiny: missingModel },
+  speakers: missingModel,
+}
+function ModelButton({
+  label,
+  ready,
+  download,
+  remove,
+}: {
+  label: string
+  ready: boolean
+  download: () => void
+  remove: () => void
+}) {
+  return (
+    <button
+      className="secondary smallBtn"
+      aria-label={`${ready ? 'Remove' : 'Download'} ${label}`}
+      onClick={ready ? remove : download}
+    >
+      {ready ? 'Remove' : 'Download'}
+    </button>
   )
 }
 type Pending = { kind: 'close'; target: number } | { kind: 'replace'; file: string }
@@ -145,16 +189,7 @@ function App({
     supported: false,
     enabled: false,
   })
-  const [captionModel, setCaptionModel] = useState<ModelStatus>({
-    ready: false,
-    active: 'tiny',
-    bytes: 0,
-    size: 77691713,
-    models: {
-      tiny: { id: 'tiny', ready: false, bytes: 0, size: 77691713 },
-      base: { id: 'base', ready: false, bytes: 0, size: 147951465 },
-    },
-  })
+  const [captionModel, setCaptionModel] = useState<ModelStatus>(noModels)
   const [dialog, setDialog] = useState('')
   const [tab, setTab] = useState<'simple' | 'advanced'>('simple')
   useCalm(prefs.animations)
@@ -230,11 +265,17 @@ function App({
       setError(formatError(e, 'Could not update Explorer menu.'))
     }
   }
-  async function downloadSpeechModel(modelId: CaptionModelId = 'tiny') {
-    const label = modelId === 'base' ? 'Downloading Whisper Base' : 'Downloading Whisper Tiny'
-    const result = await work(label, () => api.downloadCaptions(modelId))
+  async function downloadSpeechModel(id: CaptionModelId | 'speakers') {
+    const { label } = id === 'speakers' ? speakerModel : captionModels[id]
+    const result = await work(`Downloading ${label}`, () => api.downloadCaptions(id))
     if (result) setCaptionModel(result)
     return result
+  }
+  function removeSpeechModel(id: CaptionModelId | 'speakers') {
+    void api
+      .removeCaptions(id)
+      .then(setCaptionModel)
+      .catch((e) => setError(formatError(e, 'Could not remove model.')))
   }
   function dismissInboxClip(mtime: number) {
     setDismissedClip(mtime)
@@ -287,7 +328,7 @@ function App({
   function close(target: number) {
     morph('scene', () => {
       setSource(undefined)
-      setSize(target || 10)
+      setSize(target || defaultSize)
     })
     void api.reset()
   }
@@ -810,16 +851,17 @@ function App({
               </div>
               <div className="captionModelsBox">
                 <div className="captionModelsTitle">Auto captions models</div>
-                {(['tiny', 'base'] as CaptionModelId[]).map((id) => {
+                {(Object.keys(captionModels) as CaptionModelId[]).map((id) => {
                   const info = captionModel.models[id]
-                  const active = info.ready && captionModel.active === id
+                  const { label, note } = captionModels[id]
+                  if (!info.supported) return null
                   return (
                     <div className="row checkRow modelRow" key={id}>
                       <label className="modelLabel">
                         <input
                           type="radio"
                           name="captionModel"
-                          checked={active}
+                          checked={info.ready && captionModel.active === id}
                           disabled={!info.ready}
                           onChange={() =>
                             void api
@@ -829,33 +871,41 @@ function App({
                           }
                         />
                         <span>
-                          {id === 'tiny' ? 'Whisper Tiny' : 'Whisper Base'}
+                          {label}
                           <small className="inlineStatus">
-                            {id === 'tiny' ? 'Fast · ~75 MB' : 'More accurate on noisy comms · ~142 MB'}
+                            {note} {roughMb(info.size)}
                             {info.ready ? ' · Ready' : ''}
                           </small>
                         </span>
                       </label>
-                      {info.ready ? (
-                        <button
-                          className="secondary smallBtn"
-                          onClick={() =>
-                            void api
-                              .removeCaptions(id)
-                              .then(setCaptionModel)
-                              .catch((e) => setError(formatError(e, 'Could not remove model.')))
-                          }
-                        >
-                          Remove
-                        </button>
-                      ) : (
-                        <button className="secondary smallBtn" onClick={() => void downloadSpeechModel(id)}>
-                          Download
-                        </button>
-                      )}
+                      <ModelButton
+                        label={label}
+                        ready={info.ready}
+                        download={() => void downloadSpeechModel(id)}
+                        remove={() => removeSpeechModel(id)}
+                      />
                     </div>
                   )
                 })}
+                {captionModel.speakers.supported && (
+                  <div className="row checkRow modelRow">
+                    <span className="modelLabel speakerLabel">
+                      <span>
+                        {speakerModel.label}
+                        <small className="inlineStatus">
+                          {speakerModel.note} {roughMb(captionModel.speakers.size)}
+                          {captionModel.speakers.ready ? ' · Ready' : ''}
+                        </small>
+                      </span>
+                    </span>
+                    <ModelButton
+                      label={speakerModel.label}
+                      ready={captionModel.speakers.ready}
+                      download={() => void downloadSpeechModel('speakers')}
+                      remove={() => removeSpeechModel('speakers')}
+                    />
+                  </div>
+                )}
                 <label className="row checkRow whisperGpuRow">
                   <span>Use GPU for Whisper (auto-falls back to CPU)</span>
                   <input
@@ -866,7 +916,8 @@ function App({
                 </label>
               </div>
               <p className="note">
-                Runs locally to burn captions into videos. Base is more accurate for game voice chat.
+                Captions are made on this computer and burned into the video. Parakeet and speaker detection
+                are by NVIDIA, Whisper is by OpenAI.
               </p>
             </div>
           )}
@@ -1031,7 +1082,7 @@ async function start() {
   createRoot(document.getElementById('root')!).render(
     <App
       initialDark={dark}
-      target={config?.lastTarget}
+      target={upgradeSize(config?.lastTarget)}
       initialInboxDirs={Array.isArray(config?.inboxDirs) ? config.inboxDirs : []}
       initialDismissedClip={typeof config?.dismissedClip === 'number' ? config.dismissedClip : 0}
     />

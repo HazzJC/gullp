@@ -80,7 +80,7 @@ async function stills(work) {
   try {
     if (want('harbour')) {
       await setTheme(page, false)
-      await page.getByRole('button', { name: /10 MB/ }).click()
+      await page.getByRole('button', { name: /20 MB/ }).click()
       await hardwareReady(page)
       await page.waitForTimeout(900)
       await shot(page, 'harbour-day.png')
@@ -189,7 +189,7 @@ async function demo(work) {
   fs.mkdirSync(frames, { recursive: true })
   try {
     await setTheme(page, false)
-    await page.getByRole('button', { name: /10 MB/ }).click()
+    await page.getByRole('button', { name: /20 MB/ }).click()
     await hardwareReady(page)
     await app.evaluate(({ BrowserWindow }, frames) => {
       const fs = process.mainModule.require('node:fs')

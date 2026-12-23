@@ -97,7 +97,7 @@
       title: 'Coastal harbour, day or night',
       desc: 'Drop any video onto the shore, open a file with Ctrl+O, or click Try a sample to test compression right away.',
       bullets: [
-        'One-click presets for 10 MB, 50 MB, 500 MB, or any custom size',
+        'One-click presets for 20 MB, 50 MB, 1000 MB, or any custom size',
         'Clips inbox watches your recording folders; compress one new clip or all of them',
         'Crabs, skipping fish, aurora nights and a seagull crew, with reduced motion respected',
       ],

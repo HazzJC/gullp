@@ -37,18 +37,32 @@ export type Prefs = {
   headStart: boolean
   animations: boolean
 }
-export type CaptionModelId = 'tiny' | 'base'
+export type CaptionModelId = 'parakeet' | 'base' | 'tiny'
 export type CaptionSize = 'small' | 'medium' | 'large'
 export type CaptionPosition = 'bottom' | 'center' | 'top'
 export type CaptionPreset = 'classic' | 'bold' | 'box'
-export type CaptionCue = { id: number; start: number; end: number; text: string }
+// Times are in the source video, so they stay right when the clip is trimmed, cut or sped up.
+export type CaptionCue = { id: number; start: number; end: number; text: string; speaker?: number }
+export type CaptionSpeaker = { id: number; name: string; color: string }
+export type CaptionTrack = {
+  cues: CaptionCue[]
+  speakers: CaptionSpeaker[]
+  // The parts of the source that have been listened to, and the settings used to do it.
+  ranges: Span[]
+  key: string
+  // Edited lines are kept whatever else changes, until the user asks to start again.
+  edited: boolean
+}
 export type CaptionSettings = {
   language: string
   size: CaptionSize
   position: CaptionPosition
   preset: CaptionPreset
+  speakerColors: boolean
+  speakerNames: boolean
 }
-export type CaptionModelInfo = { id: CaptionModelId; ready: boolean; bytes: number; size: number }
+// `size` is what's left to download, or what's on disk once it's ready.
+export type CaptionModelInfo = { supported: boolean; ready: boolean; size: number }
 export type Edit = Prefs & {
   start: number
   end: number
@@ -72,8 +86,7 @@ export type Edit = Prefs & {
   speed: Speed
   captions: boolean
   captionSettings: CaptionSettings
-  captionCues?: CaptionCue[]
-  cuesAtBaseSpeed?: boolean
+  captionTrack?: CaptionTrack
   device?: Device
 }
 export type Status = {
@@ -89,9 +102,8 @@ export type InboxClip = { path: string; name: string; bytes: number; mtime: numb
 export type ModelStatus = {
   ready: boolean
   active: CaptionModelId
-  bytes: number
-  size: number
   models: Record<CaptionModelId, CaptionModelInfo>
+  speakers: CaptionModelInfo
 }
 export type QualityScore = { score: number; metric: 'VMAF' | 'SSIM' }
 export type Result = {
@@ -121,8 +133,7 @@ export type Result = {
   thumb?: string
   quality?: QualityScore
   captionsEmpty?: boolean
-  captionCues?: CaptionCue[]
-  captionKey?: string
+  captionTrack?: CaptionTrack
   part?: { index: number; total: number }
 }
 export type BatchResult = {
@@ -185,6 +196,8 @@ export const init = (duration: number, target: number, prefs: Prefs): Edit => ({
     size: 'medium',
     position: 'bottom',
     preset: 'classic',
+    speakerColors: true,
+    speakerNames: false,
   },
   ...prefs,
 })
@@ -200,6 +213,8 @@ export const mb = (n: number, useMiB = false) => {
   const smallLabel = useMiB ? 'KiB' : 'KB'
   return n < unit ? Math.round(n / small) + ' ' + smallLabel : +(n / unit).toFixed(2) + ' ' + label
 }
+// Whole megabytes, with a space that keeps the number and unit on one line.
+export const roughMb = (n: number) => Math.round(n / 1e6) + '\u00a0MB'
 export const time = (n: number, precise = false) => {
   const ticks = Math.round(n * (precise ? 10 : 1))
   const s = precise ? Math.floor(ticks / 10) : ticks
@@ -271,14 +286,11 @@ declare global {
       contextMenu: () => Promise<{ supported: boolean; enabled: boolean }>
       setContextMenu: (enabled: boolean) => Promise<{ supported: boolean; enabled: boolean }>
       captionStatus: () => Promise<ModelStatus>
-      downloadCaptions: (modelId?: CaptionModelId) => Promise<ModelStatus>
-      removeCaptions: (modelId?: CaptionModelId) => Promise<ModelStatus>
+      downloadCaptions: (id: CaptionModelId | 'speakers') => Promise<ModelStatus>
+      removeCaptions: (id: CaptionModelId | 'speakers') => Promise<ModelStatus>
       setCaptionModel: (modelId: CaptionModelId) => Promise<ModelStatus>
-      transcribe: (
-        edit: Edit,
-        force?: boolean
-      ) => Promise<{ cues: CaptionCue[]; cached: boolean; key: string; model: CaptionModelId }>
-      saveSrt: (cues: CaptionCue[]) => Promise<string | undefined>
+      transcribe: (edit: Edit, force?: boolean) => Promise<{ track: CaptionTrack; cached: boolean }>
+      saveSrt: (edit: Edit) => Promise<string | undefined>
       getConfig: () => Promise<ConfigData>
       setConfig: (patch: ConfigData) => Promise<void>
     }

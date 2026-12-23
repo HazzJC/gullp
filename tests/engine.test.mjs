@@ -9,17 +9,33 @@ import { fileURLToPath } from 'node:url'
 import {
   probe,
   encode,
+  transcribe,
   scan,
   proxy,
   configure,
   detect,
   waveform,
   highlights,
-  subtitleStyle,
   filterPath,
 } from '../desktop/engine.mjs'
 import { kept, excerpt, plan, pickDevice, sliceSpans, splitCount } from '../desktop/plan.mjs'
-import { parseSrt, formatSrt, scaleCues, sliceSrt, spanOffset } from '../desktop/srt.mjs'
+import { parseSrt, formatSrt } from '../desktop/srt.mjs'
+import {
+  assignSpeakers,
+  captionKey,
+  captionModelFor,
+  captionRanges,
+  captionStyle,
+  cuesForSpans,
+  formatAss,
+  matchSpeakers,
+  mergeTracks,
+  missingRanges,
+  nameCues,
+  withoutRepeats,
+  wordsToCues,
+} from '../desktop/captions.mjs'
+import { parseSpeakers, speechChunks, tokensToWords, turnsWithin, unheardSpeech, voiceOnTrack } from '../desktop/speech.mjs'
 
 // Use the bundled FFmpeg when it has been downloaded, like the app does.
 const exe = process.platform === 'win32' ? '.exe' : ''
@@ -475,7 +491,134 @@ test('per-track volume, denoise, normalize, speed, GIF, waveform, highlights and
   assert.ok(Math.abs(part0.duration - 3) < 0.15 && part0.bytes <= 300000)
 })
 
-test('SRT parse, format, slice, subtitle styles and edited caption burn-in', async (t) => {
+test('captions follow trims, cuts and speed without losing edits', () => {
+  const cues = [
+    { id: 1, start: 1, end: 3, text: 'First', speaker: 0 },
+    { id: 2, start: 9, end: 13, text: 'Across the cut', speaker: 1 },
+    { id: 3, start: 19.9, end: 24, text: 'Mostly gone', speaker: 0 },
+    { id: 4, start: 30, end: 32, text: 'Outside', speaker: 0 },
+  ]
+  // 2–10 and 12–20 are kept, so 10–12 is cut out and the second part starts at 8.
+  const spans = [
+    [2, 10],
+    [12, 20],
+  ]
+  assert.deepEqual(
+    cuesForSpans(cues, spans).map((c) => [c.start, c.end, c.text]),
+    [
+      [0, 1, 'First'],
+      [7, 9, 'Across the cut'],
+    ]
+  )
+  assert.deepEqual(
+    cuesForSpans(cues, spans, 2).map((c) => [c.start, c.end]),
+    [
+      [0, 0.5],
+      [3.5, 4.5],
+    ]
+  )
+  // Trimming in and back out again needs nothing new. Widening only listens to the new part.
+  const ranges = captionRanges([[20, 40]], 100)
+  assert.deepEqual(ranges, [[19, 41]])
+  assert.deepEqual(missingRanges(captionRanges([[25, 30]], 100), ranges), [])
+  assert.deepEqual(missingRanges(captionRanges([[10, 50]], 100), ranges), [
+    [9, 19],
+    [41, 51],
+  ])
+  assert.deepEqual(captionRanges([[0, 5], [9, 20], [60, 100]], 100), [[0, 21], [59, 100]])
+
+  const track = {
+    cues: [{ id: 7, start: 20, end: 22, text: 'Edited by hand', speaker: 0 }],
+    speakers: [{ id: 0, name: 'Sam', color: '#123456' }],
+    ranges,
+    key: 'k',
+    edited: true,
+  }
+  const merged = mergeTracks(track, {
+    cues: [{ id: 1, start: 10, end: 20.4, text: 'New', speaker: 1 }],
+    speakers: [{ id: 0, name: 'Speaker 1', color: '#ffffff' }, { id: 1, name: 'Speaker 2', color: '#ffc238' }],
+    ranges: [[9, 19]],
+    key: 'other',
+    edited: false,
+  })
+  assert.deepEqual(merged.cues, [{ id: 8, start: 10, end: 20, text: 'New', speaker: 1 }, track.cues[0]])
+  assert.deepEqual(merged.speakers.map((s) => s.name), ['Sam', 'Speaker 2'])
+  assert.deepEqual([merged.ranges, merged.key, merged.edited], [[[9, 41]], 'k', true])
+
+  // Trims and speed don't change what was said. Different audio might.
+  const key = (change) => captionKey({ ...edit, ...change }, [0], 'parakeet')
+  assert.equal(key({ start: 5, speed: 2, cuts: [[1, 2]] }), key({}))
+  assert.notEqual(key({ denoise: true }), key({}))
+  const status = { active: 'parakeet', models: { parakeet: { ready: true }, base: { ready: true }, tiny: {} } }
+  assert.equal(captionModelFor(status, 'auto'), 'parakeet')
+  assert.equal(captionModelFor(status, 'ja'), 'base')
+  assert.equal(captionModelFor({ ...status, models: { parakeet: { ready: true } } }, 'ja'), undefined)
+})
+
+test('words become lines with the right speaker', () => {
+  const words = tokensToWords(
+    {
+      tokens: [' three', ' re', 'els', '.', ' I', ' have', ' got', ' them', '.'],
+      timestamps: [0, 0.4, 0.5, 0.8, 1, 1.3, 1.5, 1.8, 2],
+      durations: [0.3, 0.1, 0.2, 0.2, 0.2, 0.1, 0.2, 0.2, 0.1],
+    },
+    10
+  )
+  assert.deepEqual(words.map((w) => w.text), ['three', 'reels.', 'I', 'have', 'got', 'them.'])
+  assert.ok(Math.abs(words[1].end - 10.7) < 1e-9, 'punctuation is not spoken')
+  // The speaker change is heard a moment late. "I" starts the new sentence, so it belongs to it.
+  const segments = parseSpeakers('10.000 -- 11.250 speaker_00\n11.250 -- 12.500 speaker_01\n')
+  assert.deepEqual(assignSpeakers(words, segments).map((w) => w.speaker), [0, 0, 1, 1, 1, 1])
+  const cues = wordsToCues(assignSpeakers(words, segments))
+  assert.deepEqual(cues.map((c) => [c.text, c.speaker]), [['three reels.', 0], ['I have got them.', 1]])
+  assert.ok(cues[0].end <= cues[1].start)
+  // Long sentences split into even lines, and a pause starts a new one.
+  const long = 'this is quite a long sentence that will never fit on one line of a caption'.split(' ')
+  const lines = wordsToCues(long.map((text, i) => ({ text, start: i * 0.3, end: i * 0.3 + 0.25 })))
+  assert.equal(lines.length, 2)
+  assert.ok(lines.every((c) => c.text.length <= 42 && c.text.length > 25 && c.speaker === undefined))
+  assert.equal(
+    wordsToCues([{ text: 'one', start: 0, end: 0.3 }, { text: 'two', start: 2, end: 2.3 }]).length,
+    2
+  )
+
+  // Added audio numbers people afresh. Match them to who was talking at the same time.
+  const match = matchSpeakers(
+    [{ start: 0, end: 4, speaker: 0 }, { start: 5, end: 9, speaker: 1 }],
+    [{ start: 0.5, end: 3, speaker: 3 }, { start: 5, end: 8, speaker: 0 }]
+  )
+  assert.deepEqual([...match], [[1, 0], [0, 3]])
+
+  // A word on the join between two listens isn't captioned twice.
+  const seam = [{ text: 'And', start: 45.1, end: 45.3 }, { text: 'some', start: 45.4, end: 45.6 }]
+  assert.deepEqual(
+    withoutRepeats(seam, [{ start: 44.8, end: 45.7, text: 'wine. And' }], [[45, 70]]).map((w) => w.text),
+    ['some']
+  )
+
+  // The microphone track is loud only while speaker 1 talks.
+  const levels = Array.from({ length: 200 }, (_, i) => (i >= 100 && i < 160 ? 0.01 : 1e-7))
+  const talk = [{ start: 0, end: 4.9, speaker: 0 }, { start: 5, end: 8, speaker: 1 }]
+  assert.equal(voiceOnTrack(talk, levels), 1)
+  assert.equal(voiceOnTrack(talk, levels.map(() => 0.01)), undefined)
+
+  const quiet = Array(1200).fill(1)
+  quiet[250] = quiet[251] = quiet[252] = 0
+  const chunks = speechChunks([{ start: 1, end: 26, speaker: 0 }, { start: 40, end: 41, speaker: 0 }], quiet, [[0, 60]])
+  assert.equal(chunks.length, 3)
+  assert.ok(chunks[0][1] > 12.5 && chunks[0][1] < 12.65, 'cuts long speech where it is quiet')
+  assert.ok(chunks.every(([a, b]) => b - a <= 20))
+  assert.equal(speechChunks([], quiet, [[0, 60]]).length, 0)
+  // Speech without words gets a second listen. Short gaps between words don't.
+  const said = [{ start: 0.1, end: 0.5 }, { start: 1.2, end: 1.6 }, { start: 9.5, end: 10 }]
+  assert.deepEqual(
+    unheardSpeech([{ start: 0, end: 10, speaker: 0 }], said).map((r) => r.map((n) => +n.toFixed(2))),
+    [[2, 9.1]]
+  )
+  assert.deepEqual(turnsWithin([{ start: 1, end: 4, speaker: 0 }, { start: 4.2, end: 6, speaker: 0 }, { start: 6, end: 9, speaker: 1 }], [[2, 8]]), [[2, 6], [6, 8]])
+})
+
+test('SRT parse, format, subtitle styles and edited caption burn-in', async (t) => {
   const sample =
     '1\r\n00:00:00,500 --> 00:00:02,000\r\nFirst line\r\n\r\n2\r\n00:00:03,000 --> 00:00:05,500\r\nSecond line\r\n'
   const cues = parseSrt(sample)
@@ -486,19 +629,31 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
     parseSrt(formatSrt(cues)).map((c) => [c.start, c.end, c.text]),
     cues.map((c) => [c.start, c.end, c.text])
   )
-  const sliced = sliceSrt(cues, 2.5, 6)
-  assert.equal(sliced.length, 1)
-  assert.equal(sliced[0].start, 0.5)
-  assert.equal(sliced[0].end, 3)
-  assert.equal(spanOffset([[1, 3], [5, 9]], 6), 3)
+  const wide = { outputW: 1280, outputH: 720 }
+  const look = (settings, p = wide) => captionStyle(settings, p)
+  assert.equal(look({ preset: 'classic', size: 'medium', position: 'bottom' }).align, 2)
+  const bold = look({ preset: 'bold', size: 'large', position: 'top' })
+  assert.deepEqual([bold.bold, bold.align, bold.size], [-1, 8, 24])
+  const box = look({ preset: 'box', size: 'small', position: 'center' }, { outputW: 720, outputH: 1280 })
+  assert.deepEqual([box.align, box.border, box.size], [5, 3, 11])
 
-  const classic = subtitleStyle({ preset: 'classic', size: 'medium', position: 'bottom' }, { outputW: 1280, outputH: 720 })
-  const bold = subtitleStyle({ preset: 'bold', size: 'large', position: 'top' }, { outputW: 1280, outputH: 720 })
-  const box = subtitleStyle({ preset: 'box', size: 'small', position: 'center' }, { outputW: 720, outputH: 1280 })
-  assert.match(classic, /Alignment=2/)
-  assert.match(bold, /Bold=-1.*Alignment=8.*FontSize=24|FontSize=24.*Bold=-1.*Alignment=8/)
-  assert.match(box, /Alignment=5.*BorderStyle=3|BorderStyle=3.*Alignment=5/)
-
+  const people = [
+    { id: 0, name: 'Sam', color: '#ffffff' },
+    { id: 1, name: 'Alex', color: '#ff8000' },
+  ]
+  const chat = [
+    { id: 1, start: 0, end: 1.234, text: 'Look {\\b1}here', speaker: 0 },
+    { id: 2, start: 1.5, end: 2, text: 'Where?', speaker: 1 },
+    { id: 3, start: 2, end: 3, text: 'There', speaker: 1 },
+  ]
+  const ass = formatAss(chat, people, { speakerNames: true }, wide)
+  assert.match(ass, /Style: S1,Arial,18,&H000080FF/)
+  // Typed braces and backslashes stay text instead of becoming styling commands.
+  assert.match(ass, /Dialogue: 0,0:00:00\.00,0:00:01\.23,S0,,0,0,0,,Sam: Look \\\{\\\u2060b1\\\}here/)
+  assert.match(ass, /Alex: Where\?\n.*,,There/)
+  assert.doesNotMatch(formatAss(chat, people, { speakerColors: false }, wide), /S1/)
+  assert.doesNotMatch(formatAss(chat.slice(1), people, {}, wide), /S1/, 'one voice keeps the style colour')
+  assert.equal(nameCues(chat, people)[2].text, 'There')
   const file = await fixture(t)
   const input = file('cap.mp4')
   generate(
@@ -508,7 +663,7 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
     input
   )
   const s = await probe(input)
-  const editedCues = [{ id: 1, start: 0.2, end: 3.5, text: 'Nice clutch!' }]
+  const captionTrack = { cues: [{ id: 1, start: 0.2, end: 3.5, text: 'Nice clutch!' }], speakers: [] }
   const out = await encode(
     input,
     s,
@@ -518,7 +673,7 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
       target: 0.5,
       captions: true,
       captionSettings: { language: 'en', size: 'medium', position: 'bottom', preset: 'bold' },
-      captionCues: editedCues,
+      captionTrack,
       device: 'cpu',
     },
     file('captioned.mp4'),
@@ -527,7 +682,34 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
     ignore
   )
   assert.ok(out.bytes > 0 && out.bytes <= 500000 && !out.captionsEmpty)
-  assert.deepEqual(out.captionCues, editedCues)
+  // The caption is on screen while the line lasts, and only then.
+  const yellow = (video, at) => {
+    const pixels = execFileSync(
+      ffmpeg,
+      ['-v', 'error', '-ss', at, '-i', video, '-frames:v', '1', '-vf', 'crop=iw:ih/3:0:ih*2/3', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+      { windowsHide: true, maxBuffer: 1e8 }
+    )
+    let count = 0
+    for (let i = 0; i < pixels.length; i += 3)
+      if (pixels[i] > 200 && pixels[i + 1] > 150 && pixels[i + 1] < 215 && pixels[i + 2] < 90) count++
+    return count
+  }
+  const plain = file('plain.mp4')
+  generate(
+    ...['-f', 'lavfi', '-i', 'color=navy:s=1280x720:r=24:d=4', '-f', 'lavfi', '-i', 'sine=d=4'],
+    ...['-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', plain]
+  )
+  const captioned = file('captioned-plain.mp4')
+  await encode(
+    plain,
+    await probe(plain),
+    { ...edit, end: 4, target: 1, captions: true, captionSettings: { preset: 'bold', size: 'large' }, height: 720, captionTrack, device: 'cpu' },
+    captioned,
+    null,
+    undefined,
+    ignore
+  )
+  assert.ok(yellow(captioned, '2') > yellow(captioned, '3.8') + 1000)
 
   const gifOut = await encode(
     input,
@@ -539,7 +721,7 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
       codec: 'gif',
       captions: true,
       captionSettings: { language: 'en', size: 'small', position: 'top', preset: 'box' },
-      captionCues: editedCues,
+      captionTrack,
       device: 'cpu',
     },
     file('captioned.gif'),
@@ -549,7 +731,7 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
   )
   assert.ok(gifOut.bytes > 0 && gifOut.bytes <= 500000)
 
-  // Preview slices cached cues onto excerpt without re-running Whisper
+  // A preview shows the part of the same track that it covers
   const prevOut = await encode(
     input,
     s,
@@ -560,7 +742,7 @@ test('SRT parse, format, slice, subtitle styles and edited caption burn-in', asy
       sampleLength: 2,
       captions: true,
       captionSettings: { language: 'en', size: 'medium', position: 'bottom', preset: 'classic' },
-      captionCues: editedCues,
+      captionTrack,
       device: 'cpu',
     },
     file('captioned-prev.mp4'),
@@ -662,15 +844,12 @@ test('review fixes: filterPath apostrophe, sourceRate, GIF overshoot, SRT, CRF, 
   const slowMo = plan(base, { ...edit, speed: 0.5 })
   assert.equal(slowMo.duration, base.duration * 2)
 
-  // 2. SRT hardening & scaleCues
+  // 2. SRT hardening
   const messySrt = '1\n00:00:01,000 --> 00:00:03,000\nLine A\n \n2\n00:01:60,000 --> 00:02:05,000\nBad time\n\n3\n00:00:04,000 --> 00:00:06,000\nLine B'
   const parsed = parseSrt(messySrt)
   assert.equal(parsed.length, 2)
   assert.deepEqual(parsed.map((c) => c.text), ['Line A', 'Line B'])
   assert.equal(formatSrt([{ id: 1, start: 0, end: 2, text: 'Top\n\nBottom' }]).includes('\n\nBottom'), false)
-  const scaled = scaleCues([{ id: 1, start: 2, end: 6, text: 'Hi' }], 2)
-  assert.equal(scaled[0].start, 1)
-  assert.equal(scaled[0].end, 3)
 
   // 3. filterPath escaping with apostrophe & special chars
   assert.ok(filterPath("C:\\Users\\O'Brien\\cap.srt").includes("'\\\\\\''"))
@@ -701,7 +880,7 @@ test('review fixes: filterPath apostrophe, sourceRate, GIF overshoot, SRT, CRF, 
       fadeIn: 0.3,
       fadeOut: 0.3,
       captions: true,
-      captionCues: [{ id: 1, start: 0.2, end: 2.5, text: "O'Brien clutch!" }],
+      captionTrack: { cues: [{ id: 1, start: 0.2, end: 2.5, text: "O'Brien clutch!" }], speakers: [] },
       device: 'cpu',
     },
     outCap,
@@ -1040,3 +1219,106 @@ test('review regressions: webm proxy fallback, SAR-matched preview, and GIF MiB 
     `expected before aspect ${beforeRatio.toFixed(3)} to match output aspect ${outRatio.toFixed(3)}`
   )
 })
+
+test('60 fps recordings keep an even pace at 30 fps', async (t) => {
+  const file = await fixture(t)
+  // Every frame has its own brightness. MKV rounds times to the millisecond, as OBS recordings do.
+  const input = file('pace.mkv')
+  generate(
+    ...['-f', 'lavfi', '-i', "color=black:s=320x180:r=60:d=3,geq=lum='mod(N,200)+20':cb=128:cr=128"],
+    ...['-c:v', 'libx264', '-qp', '0', '-preset', 'ultrafast', input]
+  )
+  const s = await probe(input)
+  for (const speed of [1, 2]) {
+    const output = file(`pace${speed}.mp4`)
+    const options = { ...edit, end: 3, fps: 30, speed, mode: 'quality', crf: 14, device: 'cpu' }
+    await encode(input, s, options, output, null, undefined, ignore)
+    const pixels = execFileSync(
+      ffmpeg,
+      ['-v', 'error', '-i', output, '-vf', 'scale=2:2:flags=area', '-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-'],
+      { windowsHide: true }
+    ).filter((_, i) => i % 6 === 0)
+    const steps = [...pixels].slice(1).map((v, i) => v - pixels[i])
+    // Source frames per output frame, read from brightness. Judder shows up as 1s and 3s among the 2s.
+    const uneven = steps.filter((n) => n > 0 && Math.abs(n - 2 * speed) > 0.6 * speed).length
+    assert.ok(uneven <= 1, `${uneven} uneven steps at ${speed}×: ${steps.join(' ')}`)
+  }
+})
+
+test('hardware exports decode cleanly', async (t) => {
+  const file = await fixture(t)
+  const input = file('move.mp4')
+  generate(
+    ...['-f', 'lavfi', '-i', 'testsrc2=s=1280x720:r=30:d=4', '-c:v', 'libx264', '-preset', 'ultrafast', input]
+  )
+  const s = await probe(input)
+  const found = await detect()
+  for (const device of Object.keys(found))
+    for (const codec of found[device].filter((c) => c === 'h264' || c === 'hevc')) {
+      const output = file(`${device}-${codec}.mp4`)
+      const options = { ...edit, end: 4, target: 0.6, codec, device, encoder: device, height: 720 }
+      const result = await encode(input, s, options, output, null, undefined, ignore)
+      const problems = spawnText(['-v', 'error', '-i', output, '-f', 'null', '-'])
+      assert.equal(problems, '', `${device} ${codec} (made on ${result.device}): ${problems.slice(0, 300)}`)
+    }
+})
+
+// Needs the speech engine and downloaded models, so it only runs when it's told where they are, e.g.
+// GULLP_MODELS=%APPDATA%\\Gullp!\\models. Windows' own voice does the talking, once as it is and once
+// pitched down to be somebody else.
+const models = process.env.GULLP_MODELS
+const runtime = fileURLToPath(
+  new URL(`../vendor/speech/${process.platform}-${process.arch}/bin/`, import.meta.url)
+)
+test(
+  'speech becomes captions, and widening the trim keeps speakers and edits',
+  { skip: !models || process.platform !== 'win32' || !existsSync(runtime) },
+  async (t) => {
+    const file = await fixture(t)
+    const lines = [
+      [0, 'I think the enemy team is hiding behind the building.'],
+      [1, 'Wait for me, I still need to find some better armour.'],
+      [0, 'Okay, but hurry up, because the circle is closing soon.'],
+      [1, 'I found a helmet, so now we can go and win this game.'],
+    ]
+    const script =
+      'Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer;' +
+      '$v = @($s.GetInstalledVoices() | Where-Object Enabled); if ($v.Count -lt 2) { exit };' +
+      lines
+        .map(
+          ([who, text], i) =>
+            `$s.SelectVoice($v[${who}].VoiceInfo.Name); $s.SetOutputToWaveFile('${file(`line${i}.wav`)}'); $s.Speak('${text}');`
+        )
+        .join('') +
+      '$s.Dispose()'
+    execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { windowsHide: true })
+    if (!existsSync(file('line0.wav'))) return t.skip('needs two Windows voices')
+    const input = file('talk.mp4')
+    generate(
+      ...lines.flatMap((_, i) => ['-i', file(`line${i}.wav`)]),
+      ...['-f', 'lavfi', '-i', 'color=navy:s=320x180:r=24', '-filter_complex'],
+      lines.map(([who], i) => `[${i}]aresample=48000,asetrate=${who ? 30000 : 48000},aresample=48000,atempo=${who ? 1.5 : 1},apad=pad_dur=0.6[a${i}]`).join(';') +
+        ';' +
+        lines.map((_, i) => `[a${i}]`).join('') +
+        'concat=n=4:v=0:a=1[a]',
+      ...['-map', '4:v', '-map', '[a]', '-shortest', '-c:v', 'libx264', '-c:a', 'aac', input]
+    )
+    const s = await probe(input)
+    const settings = { ...edit, end: s.duration, captionSettings: { language: 'en' } }
+    const options = { runtime, models, model: 'parakeet', speakers: true }
+    const half = s.duration / 2
+    const first = await transcribe(input, s, settings, [[0, half]], options, undefined, ignore)
+    assert.match(first.cues.map((c) => c.text).join(' '), /hiding behind the building/i)
+    assert.equal(first.speakers.length, 2)
+    const track = { ...first, key: 'k', edited: true }
+    track.cues = track.cues.map((c, i) => (i ? c : { ...c, text: 'Edited' }))
+    const missing = missingRanges([[0, s.duration]], track.ranges)
+    const more = await transcribe(input, s, settings, missing, options, undefined, ignore, track)
+    const whole = mergeTracks(track, more)
+    assert.equal(whole.cues[0].text, 'Edited')
+    assert.equal(whole.speakers.length, 2, 'the same two people')
+    const speakerOf = (pattern) => whole.cues.find((c) => pattern.test(c.text))?.speaker
+    assert.equal(speakerOf(/circle|closing/i), whole.cues[0].speaker)
+    assert.notEqual(speakerOf(/helmet/i), whole.cues[0].speaker)
+  }
+)

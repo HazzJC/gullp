@@ -12,6 +12,7 @@
     "installer": "npm run package && node scripts/installer.mjs",
     "test:ui": "npm run build && node tests/desktop.cjs",
     "ffmpeg": "node scripts/ffmpeg.mjs",
+    "speech": "node scripts/speech.mjs",
     "capture": "npm run build && node scripts/capture.cjs"
   },
   "dependencies": {

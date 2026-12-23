@@ -75,6 +75,7 @@ let win,
   playbackJob,
   engine,
   srt,
+  captions,
   planMod,
   finished,
   saved,
@@ -84,10 +85,7 @@ let win,
   configCache
 
 const configFile = () => path.join(app.getPath('userData'), 'settings.json')
-const modelPath = (id = 'tiny') => {
-  const def = srt?.captionModels[id] || srt?.captionModels.tiny
-  return path.join(app.getPath('userData'), 'models', def ? def.file : 'ggml-tiny.bin')
-}
+const modelsDir = () => path.join(app.getPath('userData'), 'models')
 
 function readConfig() {
   if (configCache) return configCache
@@ -276,6 +274,14 @@ async function locate() {
     } catch {}
   }
   return { ready: false }
+}
+// The speech engine ships beside FFmpeg. Without it, captions still work with Whisper.
+function speechRuntime() {
+  const name = process.platform === 'win32' ? 'sherpa-onnx-offline.exe' : 'sherpa-onnx-offline'
+  return [
+    path.join(process.resourcesPath, 'speech/bin'),
+    path.join(__dirname, '../vendor/speech', `${process.platform}-${process.arch}`, 'bin'),
+  ].find((dir) => fs.existsSync(path.join(dir, name)))
 }
 async function getStatus(refresh) {
   if (refresh || !status) status = locate()
@@ -581,64 +587,101 @@ function notifyDone(title, body, enabled) {
   } catch {}
 }
 
-// ---------- Whisper models & cache ----------
-function modelInfoSync(id) {
-  const def = srt.captionModels[id]
-  const file = modelPath(id)
-  try {
-    const st = fs.statSync(file)
-    return { id, ready: st.size >= def.minBytes, bytes: st.size, size: def.size }
-  } catch {
-    return { id, ready: false, bytes: 0, size: def.size }
-  }
+// ---------- Speech models & captions ----------
+// Files are checked against their hash when they arrive, so the right size is enough from then on.
+function hasFiles(files) {
+  return files.every(({ file, size, unpacked }) => {
+    try {
+      return fs.statSync(path.join(modelsDir(), file)).size === (unpacked || size)
+    } catch {
+      return false
+    }
+  })
 }
+const filesFor = (id) =>
+  id === 'speakers'
+    ? srt.speakerModel.files
+    : [...srt.captionModels[id].files, ...(id === 'parakeet' ? srt.speakerModel.files : [])]
 function captionStatusSync() {
-  const tiny = modelInfoSync('tiny')
-  const base = modelInfoSync('base')
-  const preferred = readConfig().captionModel === 'base' ? 'base' : 'tiny'
-  const active =
-    preferred === 'base' && base.ready ? 'base' : tiny.ready ? 'tiny' : base.ready ? 'base' : preferred
-  const activeInfo = active === 'base' ? base : tiny
+  const engineReady = !!speechRuntime()
+  const total = (files) => files.reduce((sum, f) => sum + f.size, 0)
+  const models = {}
+  for (const id of Object.keys(srt.captionModels)) {
+    const supported = id !== 'parakeet' || engineReady
+    const ready = supported && hasFiles(srt.captionModels[id].files)
+    models[id] = { id, supported, ready, size: total(filesFor(id).filter((f) => ready || !hasFiles([f]))) }
+  }
+  const ids = Object.keys(models)
+  const preferred = readConfig().captionModel
+  const active = models[preferred]?.ready ? preferred : ids.find((id) => models[id].ready)
   return {
-    ready: tiny.ready || base.ready,
-    active,
-    bytes: activeInfo.bytes,
-    size: activeInfo.size,
-    models: { tiny, base },
+    ready: !!active,
+    active: active || (engineReady ? 'parakeet' : 'base'),
+    models,
+    speakers: {
+      supported: engineReady,
+      ready: engineReady && hasFiles(srt.speakerModel.files),
+      size: total(srt.speakerModel.files),
+    },
   }
 }
-function captionCacheKey(edit, modelId) {
-  const p = planMod.plan(current.source, edit)
-  const spansKey = p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(',')
-  const lang = edit?.captionSettings?.language || 'auto'
-  const vols = p.tracks.map((t) => `${t}:${edit?.trackVolumes?.[t] ?? 100}`).join(',')
-  const dnTracks = Array.isArray(edit?.denoiseTracks) ? edit.denoiseTracks.slice().sort().join(',') : ''
-  // Speed is excluded because Whisper always transcribes at 1x speed and cues are scaled on burn-in.
-  return `${current.file}|${spansKey}|${p.tracks.join(',')}|${vols}|${+!!edit.denoise}:${dnTracks}|${lang}|${modelId}`
-}
+const needModel = 'Download a speech model in Settings or turn off auto captions.'
+// Make sure the caption track covers everything the clip shows, listening only to what it doesn't have
+// yet. Lines the user has edited are never replaced unless they ask for a fresh start with `force`.
 async function ensureCaptions(signal, report, edit, force = false) {
   if (!current) throw Error('Open a video first.')
-  const st = captionStatusSync()
-  if (!st.ready) throw Error('Download a speech model in Settings or turn off auto captions.')
-  const key = captionCacheKey(edit, st.active)
-  if (!force && captionCache.has(key)) {
-    return { cues: captionCache.get(key), cached: true, key, model: st.active }
-  }
-  const def = srt.captionModels[st.active]
-  const cues = await engine.transcribeCues(
-    current.file,
-    current.source,
+  const { file, source } = current
+  const status = captionStatusSync()
+  const p = planMod.plan(source, edit)
+  const language = edit.captionSettings?.language || 'auto'
+  const model = captions.captionModelFor(status, language)
+  const key = captions.captionKey(edit, p.tracks, model)
+  const own = edit.captionTrack
+  let track
+  if (!force) track = own?.edited ? own : captionCache.get(key) || (own?.key === key ? own : undefined)
+  const missing = captions.missingRanges(
+    captions.captionRanges(p.spans, source.duration),
+    track?.ranges || []
+  )
+  if (track && (!missing.length || !model)) return { track, cached: true }
+  if (!model)
+    throw Error(
+      status.ready
+        ? 'Parakeet can’t caption that language. Download Whisper Base in Settings, or choose another language.'
+        : needModel
+    )
+  await fsp.mkdir(modelsDir(), { recursive: true })
+  const fresh = await engine.transcribe(
+    file,
+    source,
     edit,
-    modelPath(st.active),
+    missing,
+    { runtime: speechRuntime(), models: modelsDir(), model, speakers: status.speakers.ready },
     signal,
     report,
-    def.label
+    track
   )
-  captionCache.set(key, cues)
-  return { cues, cached: false, key, model: st.active }
+  const merged = captions.mergeTracks(track, { ...fresh, key, edited: false })
+  if (!merged.edited && current?.file === file) captionCache.set(key, merged)
+  return { track: merged, cached: false }
 }
 
-function downloadFile(fileUrl, dest, fallbackSize, signal, onProgress, redirects = 5) {
+// Carries on from whatever is already in `dest`, so a lost connection doesn't waste a large download.
+async function downloadFile(fileUrl, dest, size, signal, onProgress) {
+  const hash = createHash('sha256')
+  let have = await fsp.stat(dest).then(
+    (st) => st.size,
+    () => 0
+  )
+  if (have > size) {
+    await fsp.rm(dest, { force: true })
+    have = 0
+  }
+  if (have) for await (const chunk of fs.createReadStream(dest, { signal })) hash.update(chunk)
+  if (have === size) return hash.digest('hex')
+  return fetchRest(fileUrl, dest, have, hash, signal, onProgress)
+}
+function fetchRest(fileUrl, dest, have, hash, signal, onProgress, redirects = 5) {
   return new Promise((resolve, reject) => {
     let parsed
     try {
@@ -651,35 +694,35 @@ function downloadFile(fileUrl, dest, fallbackSize, signal, onProgress, redirects
       reject(Error('Refusing insecure non-HTTPS download URL.'))
       return
     }
-    const req = https.get(fileUrl, { signal }, (res) => {
+    const req = https.get(fileUrl, { signal, headers: have ? { range: `bytes=${have}-` } : {} }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
         res.resume()
         const nextUrl = new URL(res.headers.location, fileUrl).href
-        downloadFile(nextUrl, dest, fallbackSize, signal, onProgress, redirects - 1).then(resolve, reject)
+        fetchRest(nextUrl, dest, have, hash, signal, onProgress, redirects - 1).then(resolve, reject)
         return
       }
-      if (res.statusCode !== 200) {
+      if (res.statusCode !== 200 && res.statusCode !== 206) {
         res.resume()
         reject(Error(`Download failed (HTTP ${res.statusCode}).`))
         return
       }
-      const rawTotal = Number(res.headers['content-length'])
-      const total = Number.isFinite(rawTotal) && rawTotal > 0 ? rawTotal : fallbackSize
-      const hash = createHash('sha256')
-      let received = 0
+      // A server that ignores the range sends the whole file again.
+      const from = res.statusCode === 206 ? have : 0
+      const sum = from ? hash : createHash('sha256')
+      let received = from
       let lastReport = 0
       res.on('data', (chunk) => {
         received += chunk.length
-        hash.update(chunk)
+        sum.update(chunk)
         const now = Date.now()
-        if (now - lastReport >= 80 || received >= total) {
+        if (now - lastReport >= 80) {
           lastReport = now
-          onProgress(received, total)
+          onProgress(received)
         }
       })
-      pipeline(res, fs.createWriteStream(dest), { signal }).then(() => {
-        onProgress(received, Math.max(received, total))
-        resolve(hash.digest('hex'))
+      pipeline(res, fs.createWriteStream(dest, { flags: from ? 'a' : 'w' }), { signal }).then(() => {
+        onProgress(received)
+        resolve(sum.digest('hex'))
       }, reject)
     })
     req.setTimeout(30000, () => {
@@ -714,8 +757,7 @@ handler('setConfig', (patch) => {
   if (typeof patch?.lastTarget === 'number' && Number.isFinite(patch.lastTarget))
     allowed.lastTarget = patch.lastTarget
   if (typeof patch?.lastSaveDir === 'string') allowed.lastSaveDir = patch.lastSaveDir
-  if (patch?.captionModel === 'tiny' || patch?.captionModel === 'base')
-    allowed.captionModel = patch.captionModel
+  if (Object.hasOwn(srt.captionModels, patch?.captionModel)) allowed.captionModel = patch.captionModel
   if (typeof patch?.dismissedClip === 'number' && Number.isFinite(patch.dismissedClip))
     allowed.dismissedClip = patch.dismissedClip
   if (Array.isArray(patch?.inboxDirs)) {
@@ -758,46 +800,89 @@ handler('contextMenu', () => contextMenuStatus())
 handler('setContextMenu', (enabled) => setContextMenu(!!enabled))
 handler('captionStatus', () => captionStatusSync())
 handler('setCaptionModel', async (id) => {
-  if (id === 'tiny' || id === 'base') await writeConfig({ captionModel: id })
+  if (Object.hasOwn(srt.captionModels, id)) await writeConfig({ captionModel: id })
   return captionStatusSync()
 })
 handler('removeCaptions', async (id) => {
-  const target = id === 'base' || id === 'tiny' ? id : captionStatusSync().active
-  await fsp.rm(modelPath(target), { force: true }).catch(() => {})
+  const files = id === 'speakers' ? srt.speakerModel.files : srt.captionModels[id]?.files || []
+  for (const { file, sha256 } of files)
+    for (const name of [file, sha256.slice(0, 16) + '.part'])
+      await fsp.rm(path.join(modelsDir(), name), { force: true }).catch(() => {})
   return captionStatusSync()
 })
-task('downloadCaptions', async (signal, report, id = 'tiny') => {
-  const modelId = id === 'base' ? 'base' : 'tiny'
-  const def = srt.captionModels[modelId]
-  const dest = modelPath(modelId)
-  await fsp.mkdir(path.dirname(dest), { recursive: true })
-  const partial = dest + '.' + randomUUID() + '.tmp'
-  const totalMb = Math.round(def.size / 1e6)
+// Some models arrive as an archive holding one large file.
+async function unpackModel(def, archive, signal) {
+  const folder = await fsp.mkdtemp(path.join(modelsDir(), 'work-'))
   try {
-    report(`Downloading ${def.label}`, 0, `0 MB / ${totalMb} MB`)
-    const sha256 = await downloadFile(def.url, partial, def.size, signal, (received, total) => {
-      const safeTotal = Math.max(1, total)
-      const rMb = (received / 1e6).toFixed(1)
-      const tMb = Math.round(safeTotal / 1e6)
-      report(`Downloading ${def.label}`, Math.min(1, received / safeTotal), `${rMb} MB / ${tMb} MB`)
-    })
-    const st = await fsp.stat(partial)
-    if (st.size < def.minBytes) throw Error('Downloaded speech model looks incomplete. Try again.')
-    if (def.sha256 && sha256 !== def.sha256)
+    const tar =
+      process.platform === 'win32'
+        ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+        : 'tar'
+    // Relative names, because tar can't open paths with letters outside the system's code page.
+    await new Promise((resolve, reject) =>
+      execFile(
+        tar,
+        ['-xf', path.basename(archive), '-C', path.basename(folder), def.member],
+        { cwd: modelsDir(), windowsHide: true, signal },
+        (error) => (error ? reject(Error('Could not unpack the speech model. Try again.')) : resolve())
+      )
+    )
+    const file = path.join(folder, def.member)
+    const hash = createHash('sha256')
+    for await (const chunk of fs.createReadStream(file, { signal })) hash.update(chunk)
+    if (hash.digest('hex') !== def.unpackedSha256)
       throw Error('Downloaded speech model failed integrity verification. Try again.')
-    await fsp.rename(partial, dest)
-    await writeConfig({ captionModel: modelId })
-    return captionStatusSync()
-  } catch (e) {
-    await fsp.rm(partial, { force: true }).catch(() => {})
-    throw e
+    await fsp.rename(file, path.join(modelsDir(), def.file))
+  } finally {
+    await fsp.rm(folder, { recursive: true, force: true }).catch(() => {})
   }
+}
+task('downloadCaptions', async (signal, report, id) => {
+  if (id !== 'speakers' && !Object.hasOwn(srt.captionModels, id)) throw Error('Unknown speech model.')
+  if ((id === 'speakers' || id === 'parakeet') && !speechRuntime())
+    throw Error('This copy of Gullp! is missing its speech engine. Reinstall Gullp! to restore it.')
+  const { label } = id === 'speakers' ? srt.speakerModel : srt.captionModels[id]
+  const files = filesFor(id).filter((f) => !hasFiles([f]))
+  const total = Math.max(
+    1,
+    files.reduce((sum, f) => sum + f.size, 0)
+  )
+  let done = 0
+  for (const def of files) {
+    const dest = path.join(modelsDir(), def.file)
+    await fsp.mkdir(path.dirname(dest), { recursive: true })
+    // Kept if the download stops early, so the next try carries on from there.
+    const partial = path.join(modelsDir(), def.sha256.slice(0, 16) + '.part')
+    const sha256 = await downloadFile(def.url, partial, def.size, signal, (received) =>
+      report(
+        `Downloading ${label}`,
+        Math.min(1, (done + received) / total),
+        `${((done + received) / 1e6).toFixed(1)} MB / ${Math.round(total / 1e6)} MB`
+      )
+    )
+    if (sha256 !== def.sha256) {
+      await fsp.rm(partial, { force: true }).catch(() => {})
+      throw Error('Downloaded speech model failed integrity verification. Try again.')
+    }
+    if (def.member) {
+      await unpackModel(def, partial, signal)
+      await fsp.rm(partial, { force: true }).catch(() => {})
+    } else await fsp.rename(partial, dest)
+    done += def.size
+  }
+  if (id !== 'speakers') await writeConfig({ captionModel: id })
+  return captionStatusSync()
 })
 task('transcribe', (signal, report, edit, force = false) => ensureCaptions(signal, report, edit, !!force))
-handler('saveSrt', async (cues) => {
-  if (!current || !Array.isArray(cues)) return
+// The file has to match the exported clip, so its times follow the trim, cuts and speed.
+handler('saveSrt', async (edit) => {
+  const track = edit?.captionTrack
+  if (!current || !track) return
+  const p = planMod.plan(current.source, edit)
+  let cues = captions.cuesForSpans(track.cues, p.spans, p.speed)
+  if (edit.captionSettings?.speakerNames) cues = captions.nameCues(cues, track.speakers)
   const content = srt.formatSrt(cues)
-  if (!content) throw Error('Add at least one caption line before saving.')
+  if (!content) throw Error('There are no captions in the part of the video you’re keeping.')
   const baseName = safeOutputBase(current.file, '.srt')
   const { filePath } = await dialog.showSaveDialog(win, {
     defaultPath: path.join(defaultSaveDir(), baseName),
@@ -1017,6 +1102,10 @@ function publish({ output, ext, thumb, elapsed, result }, extra = {}, notify) {
   }
 }
 
+const tracksFor = async (signal, report, edit) =>
+  edit.captions && current.source.audio && planMod.plan(current.source, edit).tracks.length
+    ? (await ensureCaptions(signal, report, edit)).track
+    : undefined
 task('encode', async (signal, report, edit, position) => {
   if (!current || !scratch) throw Error('Open a video first.')
   if (position == null) {
@@ -1029,19 +1118,11 @@ task('encode', async (signal, report, edit, position) => {
   const folder = path.join(scratch, randomUUID())
   const output = path.join(folder, 'preview.' + ext)
   try {
-    let captionCues = Array.isArray(edit.captionCues) ? edit.captionCues : undefined
-    let captionKey
-    if (edit.captions && current.source.audio && !captionCues) {
-      const st = captionStatusSync()
-      if (!st.ready) throw Error('Download a speech model in Settings or turn off auto captions.')
-      const ensured = await ensureCaptions(signal, report, edit, false)
-      captionCues = ensured.cues
-      captionKey = ensured.key
-    }
-    const options = { captionCues, cuesAtBaseSpeed: !!edit.cuesAtBaseSpeed || !!captionKey }
+    const captionTrack = await tracksFor(signal, report, edit)
+    const options = { captionTrack }
     if (position == null) {
       const made = await renderExport(signal, report, edit, options)
-      return publish(made, { captionCues, captionKey }, edit.notify)
+      return publish(made, { captionTrack }, edit.notify)
     }
     await fsp.mkdir(folder)
     const result = await engine.encode(
@@ -1068,8 +1149,7 @@ task('encode', async (signal, report, edit, position) => {
       beforeUrl: beforeFile ? url(beforeFile) : undefined,
       name: path.basename(output),
       ext,
-      captionCues,
-      captionKey,
+      captionTrack,
     }
   } catch (e) {
     await fsp.rm(folder, { recursive: true, force: true }).catch(() => {})
@@ -1108,13 +1188,7 @@ task('encodeSplit', async (signal, report, edit, parts) => {
   const total = Math.max(2, Math.min(24, Math.round(parts)))
   const ext = engine.extension(edit.codec)
   const baseName = safeOutputBase(current.file, '')
-  let captionCues = Array.isArray(edit.captionCues) ? edit.captionCues : undefined
-  let captionKey
-  if (edit.captions && current.source.audio && !captionCues) {
-    const ensured = await ensureCaptions(signal, report, edit, false)
-    captionCues = ensured.cues
-    captionKey = ensured.key
-  }
+  const captionTrack = await tracksFor(signal, report, edit)
   const results = Array(total)
   // Keep the previous export usable until all new parts have finished.
   const staged = new Map()
@@ -1145,8 +1219,7 @@ task('encodeSplit', async (signal, report, edit, parts) => {
         (_label, value) => tell(i, value),
         {
           part: { index: i, total },
-          captionCues,
-          cuesAtBaseSpeed: !!edit.cuesAtBaseSpeed || !!captionKey,
+          captionTrack,
           shared: lanes > 1,
         }
       )
@@ -1165,7 +1238,7 @@ task('encodeSplit', async (signal, report, edit, parts) => {
         name,
         ext,
         thumb,
-        captionKey,
+        captionTrack,
         part: { index: i + 1, total },
       }
       tell.done(i)
@@ -1230,7 +1303,7 @@ task('batchEncode', async (signal, report, files, options) => {
         end: source.duration,
         cuts: [],
         crop: { x: 0, y: 0, w: 1, h: 1 },
-        target: options.target || 10,
+        target: options.target || 20,
         useMiB: !!options.useMiB,
         mode: options.mode || 'size',
         crf: options.crf,
@@ -1427,6 +1500,11 @@ app.whenReady().then(async () => {
   pendingOpenFile = extractVideoArg(process.argv)
   engine = await import('./engine.mjs')
   srt = await import('./srt.mjs')
+  captions = await import('./captions.mjs')
+  // A crash can leave audio behind.
+  for (const name of await fsp.readdir(modelsDir()).catch(() => []))
+    if (name.startsWith('work-'))
+      void fsp.rm(path.join(modelsDir(), name), { recursive: true, force: true }).catch(() => {})
   planMod = await import('./plan.mjs')
   status = locate()
   protocol.handle('gull', serve)

@@ -866,6 +866,10 @@ dialog:has(.checkRow) .about {
   cursor: pointer;
   min-width: 0;
 }
+.speakerLabel {
+  padding-left: 25px;
+  cursor: default;
+}
 .modelLabel input[type='radio'] {
   width: 16px;
   height: 16px;

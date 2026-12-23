@@ -73,11 +73,11 @@
   <tr>
     <td width="50%" valign="top">
       <h3>Discord limits &amp; presets</h3>
-      Target 10 MB, 50 MB, 500 MB, or a custom size. Picks resolution, bitrate, and 30/60 fps for you, or lets you pick a preset (Balanced, Gameplay 60fps, Meme GIF, Voice clip) or quality mode. Re-encodes slightly smaller if an export overshoots. Clips that already fit copy untouched in a second.
+      Target 20 MB, 50 MB, 1000 MB, or a custom size. Picks resolution, bitrate, and 30/60 fps for you, or lets you pick a preset (Balanced, Gameplay 60fps, Meme GIF, Voice clip) or quality mode. Re-encodes slightly smaller if an export overshoots. Clips that already fit copy untouched in a second.
     </td>
     <td width="50%" valign="top">
       <h3>Trim, cut, crop &amp; captions</h3>
-      Trim start/end, cut up to 50 middle sections, crop, change speed (0.5× to 4×), add fades and local auto captions, or split long clips into multiple parts. Find downtime and Find highlights jump straight to quiet stretches or loud moments.
+      Trim start/end, cut up to 50 middle sections, crop, change speed (0.5× to 4×), add fades, or split long clips into multiple parts. Find downtime and Find highlights jump straight to quiet stretches or loud moments. Auto captions are made on your PC, with a colour and name for each person talking.
     </td>
   </tr>
   <tr>
@@ -161,16 +161,31 @@ On first launch, Gullp! tests which encoders your machine supports, remembers th
 
 Gullp! accepts MP4, MOV, MKV, WebM, AVI, WMV, and MPEG files. It keeps the main video track and whichever audio tracks you tick. Auto mode uses 60 fps when the budget allows it at the same resolution, otherwise 30 fps, and scales resolution down when needed. If the preview player can't decode a format directly, Gullp! makes a temporary viewing copy in the background (you can trim and export while it's made) and deletes it when you close the clip or quit. Previews and final exports always use your original file.
 
+## Captions
+
+Turn on Auto captions under Advanced controls and pick a one-time download. Everything runs on your computer.
+
+| Model | Download | Languages |
+| --- | --- | --- |
+| Parakeet (recommended) | 739 MB, including speaker detection | English and 24 other European languages |
+| Whisper Base | 148 MB | Many, including Japanese, Korean and Chinese |
+| Whisper Tiny | 78 MB | The same, with more mistakes |
+
+Speaker detection tells up to eight people apart and gives each their own colour. It comes with Parakeet and can be added to Whisper in Settings (68 MB). If your recording has a separate microphone track with "mic" in its name, as OBS makes by default, your own lines are labelled "You". Fix words, names, colours and who said what in Edit captions. Your changes stay when you trim, cut or change the speed.
+
 ## License and credits
 
 - Bundled FFmpeg is GPL-licensed: [Gyan's full shared build](https://github.com/GyanD/codexffmpeg) on Windows and [Martin Riedl's static builds](https://ffmpeg.martin-riedl.de) on macOS. `LICENSE.txt` and `SOURCE.txt` ship beside the binaries. Sharing Gullp! publicly means following FFmpeg's GPL terms.
+- Captions use [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache 2.0) with NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) (CC BY 4.0) and [Nemotron 3 Diarization](https://huggingface.co/nvidia/Nemotron-3-Diarization) (OpenMDW 1.1), or OpenAI's [Whisper](https://github.com/openai/whisper) (MIT). Models are downloaded when you choose them. Full notices are in [speech-licences.txt](scripts/speech-licences.txt).
 - Sample video: a 3D herring gull modelled and animated in [scripts/sample_scene.py](scripts/sample_scene.py), rendered with Blender by `node scripts/sample.mjs`, with synthesised sound.
 - Font: [DM Sans](https://fonts.google.com/specimen/DM+Sans) under the SIL Open Font License.
 - Seagull crew: original low-poly models and animations using [Low-poly Seagull by anadaren](https://sketchfab.com/3d-models/7f16c26621d4475a8ae4e2603286a3e1) as reference. The harbour artwork and app logo are original SVGs.
 
 ## Build from source
 
-Requires Node.js 24+ on Windows. The first run downloads FFmpeg 9.1 into `vendor/ffmpeg` and checks its SHA-256 hash.
+Requires Node.js 24+ on Windows. The first run downloads FFmpeg 9.1 into `vendor/ffmpeg` and the speech engine into `vendor/speech`, and checks their SHA-256 hashes.
+
+The speech engine is a nightly build, because speaker detection is newer than the latest sherpa-onnx release. Nightly files are replaced every day, so keep the copies in `vendor/archives`: a fresh checkout needs them to build with Parakeet. `scripts/speech.mjs` explains how to move to a release once there is one.
 
 ```powershell
 npm.cmd ci
@@ -183,11 +198,12 @@ node tests/desktop.cjs --packaged
 npm.cmd run capture        # refresh README/site screenshots, banner and demo
 ```
 
-Download FFmpeg directly or for macOS:
+Download FFmpeg or the speech engine directly, or for macOS:
 
 ```powershell
 npm.cmd run ffmpeg
 npm.cmd run ffmpeg -- --target darwin-arm64   # or darwin-x64 (untested)
+npm.cmd run speech -- --target darwin-arm64
 ```
 
 The installer is built with [NSIS](https://nsis.sourceforge.io), which is downloaded into `vendor/nsis` and checked in the same way. Its scenes are rendered from the app's own seagull crew. `node scripts/installer.mjs --fast` skips the strong compression while you try changes. For unattended installs use `/S`, with `/D=C:\path` last to pick the folder.

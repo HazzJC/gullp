@@ -40,11 +40,14 @@ import {
   unitBytes,
   maxCuts,
 } from '../desktop/plan.mjs'
+import { captionKey, captionModelFor, captionStyle, cuesForSpans } from '../desktop/captions.mjs'
+import { captionModels } from '../desktop/srt.mjs'
 import {
   modKey,
   full,
   formatError,
   mb,
+  roughMb,
   time,
   trackName,
   type Source,
@@ -59,9 +62,9 @@ import {
   type Codec,
   type Device,
   type ModelStatus,
-  type CaptionCue,
   type CaptionModelId,
   type CaptionSettings,
+  type CaptionTrack,
   type Speed,
   type Playback,
 } from './model'
@@ -69,7 +72,7 @@ import { Modal, Targets, Toast, type Notice } from './common'
 import { Count, Shrink, morph } from './motion'
 import { Resolution } from './Resolution'
 import { Compare } from './Compare'
-import { CaptionsModal } from './CaptionsModal'
+import { CaptionsModal, CaptionText } from './CaptionsModal'
 import { CropBox, Timeline } from './Timeline'
 import { Workshop, Success } from './Crew'
 
@@ -82,7 +85,7 @@ type Props = {
   setPrefs: (p: Prefs) => void
   status?: Status
   captionModel: ModelStatus
-  downloadCaptionModel: (modelId?: CaptionModelId) => Promise<ModelStatus | undefined>
+  downloadCaptionModel: (id: CaptionModelId) => Promise<ModelStatus | undefined>
   work: Work
   leave: (target: number) => void
   report: (state: EditorState) => void
@@ -266,7 +269,6 @@ export function Editor({
   const [peaks, setPeaks] = useState<number[]>([])
   const [captionPrompt, setCaptionPrompt] = useState(false)
   const [captionEditor, setCaptionEditor] = useState(false)
-  const [captionCacheMeta, setCaptionCacheMeta] = useState<{ key: string; cached: boolean }>()
   const [calibration, setCalibration] = useState<{ key: string; factor: number }>()
   const [mark, setMark] = useState<number>()
   const [snip, setSnip] = useState<{ id: number; from: number; to: number }>()
@@ -523,46 +525,30 @@ export function Editor({
     calibration && calibration.key === calKey
       ? clamp(p.estimate * calibration.factor, 0.01, Math.max(edit.target * 2, p.estimate * 2))
       : undefined
-  const currentCaptionKey = useMemo(() => {
-    const vols = p.tracks.map((t) => `${t}:${edit.trackVolumes?.[t] ?? 100}`).join(',')
-    const dnTracks = Array.isArray(edit.denoiseTracks) ? edit.denoiseTracks.slice().sort().join(',') : ''
-    // Speed is excluded because Whisper transcribes at 1x speed and cues are scaled on burn-in.
-    return JSON.stringify([
-      p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(','),
-      tracksKey,
-      vols,
-      `${+!!edit.denoise}:${dnTracks}`,
-      edit.captionSettings?.language || 'auto',
-      captionModel.active,
-    ])
-  }, [
-    p.spans,
-    tracksKey,
-    edit.trackVolumes,
-    edit.denoise,
-    edit.denoiseTracks,
-    edit.captionSettings?.language,
-    captionModel.active,
-  ])
-  const captionsStale = !!edit.captionCues && !!captionCacheMeta && captionCacheMeta.key !== currentCaptionKey
-  // Only pass edited/cached cues to encode when they match the current timeline settings.
-  const activeEdit: Edit =
-    edit.captions && edit.captionCues && (!captionCacheMeta || !captionsStale)
-      ? { ...edit, cuesAtBaseSpeed: true }
-      : { ...edit, captionCues: undefined, cuesAtBaseSpeed: true }
+  // Trims, cuts and speed never make captions out of date. Listening to different audio does.
+  const track = edit.captionTrack
+  const captionModelId = captionModelFor(captionModel, edit.captionSettings.language)
+  const captionsStale =
+    !!track && !!captionModelId && track.key !== captionKey(edit, p.tracks, captionModelId)
+  const captionCount = track ? cuesForSpans(track.cues, p.spans).length : 0
+  const caption =
+    edit.captions && !cropping ? track?.cues.find((c) => at >= c.start && at < c.end && c.text) : undefined
+  const activeEdit: Edit = edit.captions ? edit : { ...edit, captionTrack: undefined }
   // Everything that changes the exported file, and nothing else.
-  const exportKey = JSON.stringify({
-    ...activeEdit,
-    ...{
-      device: 0,
-      notify: 0,
-      sampleLength: 0,
-      whisperGpu: 0,
-      batchMixTracks: 0,
-      headStart: 0,
-      animations: 0,
-    },
-  })
+  const exportKeyOf = (value: Edit) =>
+    JSON.stringify({
+      ...value,
+      ...{
+        device: 0,
+        notify: 0,
+        sampleLength: 0,
+        whisperGpu: 0,
+        batchMixTracks: 0,
+        headStart: 0,
+        animations: 0,
+      },
+    })
+  const exportKey = exportKeyOf(activeEdit)
   const exportedKey = useRef('')
   const [lead, setLead] = useState<{ key: string; value: number }>()
   const leadValue = lead?.key === exportKey ? lead.value : undefined
@@ -595,35 +581,19 @@ export function Editor({
       setCaptionPrompt(true)
       return
     }
-    if (edit.captionCues && !captionsStale) {
-      setCaptionEditor(true)
-      return
-    }
-    const res = await work('Transcribing speech', () => api.transcribe(edit, false))
+    // Comes straight back when the track already covers the clip.
+    const res = await work('Listening to your video', () => api.transcribe(edit))
     if (!res) return
-    setCaptionCacheMeta({ key: currentCaptionKey, cached: res.cached })
-    update({ captionCues: res.cues, cuesAtBaseSpeed: true })
+    update({ captionTrack: res.track })
     setCaptionEditor(true)
   }
   async function retranscribe(nextSettings: CaptionSettings) {
-    const nextEdit = { ...edit, captionSettings: nextSettings, captionCues: undefined }
-    const res = await work('Transcribing speech', () => api.transcribe(nextEdit, true))
-    if (!res) return undefined
-    const vols = p.tracks.map((t) => `${t}:${edit.trackVolumes?.[t] ?? 100}`).join(',')
-    const dnTracks = Array.isArray(edit.denoiseTracks) ? edit.denoiseTracks.slice().sort().join(',') : ''
-    const nextKey = JSON.stringify([
-      p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(','),
-      tracksKey,
-      vols,
-      `${+!!edit.denoise}:${dnTracks}`,
-      nextSettings.language || 'auto',
-      captionModel.active,
-    ])
-    return { cues: res.cues, meta: { key: nextKey, cached: res.cached } }
+    const nextEdit = { ...edit, captionSettings: nextSettings, captionTrack: undefined }
+    return (await work('Listening to your video', () => api.transcribe(nextEdit, true)))?.track
   }
-  async function exportSrt(cues: CaptionCue[]) {
+  async function exportSrt(captionTrack: CaptionTrack, captionSettings: CaptionSettings) {
     try {
-      const dest = await api.saveSrt(cues)
+      const dest = await api.saveSrt({ ...edit, captionTrack, captionSettings })
       if (dest) setNotice({ id: performance.now(), message: 'Saved subtitles as .SRT' })
     } catch (e) {
       setNotice({
@@ -638,15 +608,11 @@ export function Editor({
     if (!sample && output && !splitOutputs && exportedKey.current === exportKey) return setShowOutput(true)
     const asked = performance.now()
     const currentPos = position()
-    const hadFreshCues = !activeEdit.captionCues
     const result = await work(sample ? 'Making your preview' : 'Getting ready', () =>
       api.encode(activeEdit, sample ? currentPos : null)
     )
     if (!result) return
-    if (result.captionCues && hadFreshCues) {
-      update({ captionCues: result.captionCues, cuesAtBaseSpeed: true })
-      setCaptionCacheMeta({ key: currentCaptionKey, cached: true })
-    }
+    if (result.captionTrack) update({ captionTrack: result.captionTrack })
     if (result.fallback)
       setNotice({
         id: performance.now(),
@@ -673,7 +639,10 @@ export function Editor({
       setSaved('')
       setCopiedId('')
       setSplitOutputs(undefined)
-      exportedKey.current = exportKey
+      // Captions made during the export are part of it now, so asking again shows the same file.
+      exportedKey.current = exportKeyOf(
+        result.captionTrack ? { ...activeEdit, captionTrack: result.captionTrack } : activeEdit
+      )
       setLead(undefined)
       setWaited(performance.now() - asked)
       setOutput(result)
@@ -682,15 +651,11 @@ export function Editor({
   }
   async function renderSplit(partsCount: number) {
     video.current?.pause()
-    const hadFreshCues = !activeEdit.captionCues
     const results = await work(`Splitting into ${partsCount} parts`, () =>
       api.encodeSplit(activeEdit, partsCount)
     )
     if (!results?.length) return
-    if (results[0].captionCues && hadFreshCues) {
-      update({ captionCues: results[0].captionCues, cuesAtBaseSpeed: true })
-      setCaptionCacheMeta({ key: currentCaptionKey, cached: true })
-    }
+    if (results[0].captionTrack) update({ captionTrack: results[0].captionTrack })
     if (output && !splitOutputs) api.discard(output.url)
     if (watchUrl) api.discard(watchUrl)
     if (splitOutputs) splitOutputs.forEach((r) => api.discard(r.url))
@@ -932,6 +897,17 @@ export function Editor({
                 onPause={() => setPlaying(false)}
                 onError={() => setFailed(true)}
               />
+              {caption && (
+                <div className="liveCaption" aria-hidden>
+                  <CaptionText
+                    cue={caption}
+                    speakers={track!.speakers}
+                    settings={edit.captionSettings}
+                    several={new Set(track!.cues.map((c) => c.speaker)).size > 1}
+                    size={captionStyle(edit.captionSettings, p, isGif).size}
+                  />
+                </div>
+              )}
               {cropping && <CropBox crop={edit.crop} update={(crop) => update({ crop, height: 0 })} />}
               {source.preparing && (
                 <div className="preparing" role="status">
@@ -1427,9 +1403,7 @@ export function Editor({
                       onClick={() => void openCaptionEditor()}
                     >
                       <Subtitles />
-                      {edit.captionCues
-                        ? `Edit captions (${edit.captionCues.length})`
-                        : 'Edit & style captions'}
+                      {track ? `Edit captions (${captionCount})` : 'Edit & style captions'}
                     </button>
                   )}
                 </>
@@ -1527,68 +1501,57 @@ export function Editor({
         />
       )}
       {captionPrompt && (
-        <Modal title="Download speech model?" close={() => setCaptionPrompt(false)}>
+        <Modal title="Download a speech model?" close={() => setCaptionPrompt(false)}>
           <p className="note">
-            Auto captions run completely locally with Whisper. Choose a one-time download to get started:
+            Captions are made on this computer, so your video stays private. Pick a one-time download:
           </p>
           <div className="captionModelChoices">
-            <button
-              type="button"
-              className="primary block"
-              onClick={async () => {
-                setCaptionPrompt(false)
-                const res = await downloadCaptionModel('tiny')
-                if (res?.ready) refine({ captions: true })
-              }}
-            >
-              Download Whisper Tiny (~75 MB · Fast)
-            </button>
-            <button
-              type="button"
-              className="secondary block"
-              onClick={async () => {
-                setCaptionPrompt(false)
-                const res = await downloadCaptionModel('base')
-                if (res?.ready) refine({ captions: true })
-              }}
-            >
-              Download Whisper Base (~142 MB · Better accuracy)
-            </button>
+            {(Object.keys(captionModels) as CaptionModelId[])
+              .filter((id) => captionModel.models[id].supported)
+              .map((id, i) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={(i ? 'secondary' : 'primary') + ' block modelChoice'}
+                  onClick={async () => {
+                    setCaptionPrompt(false)
+                    const res = await downloadCaptionModel(id)
+                    if (res?.ready) refine({ captions: true })
+                  }}
+                >
+                  <span>
+                    {captionModels[id].label} · {roughMb(captionModel.models[id].size)}
+                  </span>
+                  <small>
+                    {captionModels[id].note}
+                    {id === 'parakeet' && ' Colours each speaker.'}
+                  </small>
+                </button>
+              ))}
             <button type="button" className="secondary block" onClick={() => setCaptionPrompt(false)}>
               Cancel
             </button>
           </div>
         </Modal>
       )}
-      {captionEditor && (
+      {captionEditor && track && (
         <CaptionsModal
-          cues={edit.captionCues || []}
+          track={track}
           settings={edit.captionSettings}
-          duration={p.rawDuration}
+          spans={p.spans as Span[]}
           at={at}
           model={captionModel}
           stale={captionsStale}
-          cached={!!captionCacheMeta?.cached}
           onRetranscribe={retranscribe}
-          onExportSrt={exportSrt}
-          onSave={(cues, settings, pendingMeta) => {
-            // Compute the matching key for the saved language so explicit Apply keeps manual edits active.
-            const vols = p.tracks.map((t) => `${t}:${edit.trackVolumes?.[t] ?? 100}`).join(',')
-            const dnTracks = Array.isArray(edit.denoiseTracks)
-              ? edit.denoiseTracks.slice().sort().join(',')
-              : ''
-            const savedKey = JSON.stringify([
-              p.spans.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(','),
-              tracksKey,
-              vols,
-              `${+!!edit.denoise}:${dnTracks}`,
-              settings.language || 'auto',
-              captionModel.active,
-            ])
-            setCaptionCacheMeta(pendingMeta || { key: savedKey, cached: !!captionCacheMeta?.cached })
-            refine({ captionCues: cues, captionSettings: settings, captions: true, cuesAtBaseSpeed: true })
+          onExportSrt={(next, settings) => void exportSrt(next, settings)}
+          onSave={(next, settings) => {
+            checkpoint()
+            refine({ captionTrack: next, captionSettings: settings, captions: true })
             setCaptionEditor(false)
-            setNotice({ id: performance.now(), message: `Applied ${cues.length} caption lines` })
+            setNotice({
+              id: performance.now(),
+              message: `Applied ${cuesForSpans(next.cues, p.spans).length} caption lines`,
+            })
           }}
           close={() => setCaptionEditor(false)}
         />

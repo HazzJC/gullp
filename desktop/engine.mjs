@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
-import { stat, rm, mkdtemp, readFile, writeFile, rename } from 'node:fs/promises'
+import { stat, rm, mkdtemp, writeFile, rename } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
+import { binaries, runProcess } from './run.mjs'
 import {
   plan,
   excerpt,
@@ -14,15 +15,18 @@ import {
   groupSpans,
   maxCuts,
 } from './plan.mjs'
+import { captionLangSet } from './srt.mjs'
 import {
-  captionLangSet,
-  defaultCaptionSettings,
-  formatSrt,
-  parseSrt,
-  scaleCues,
-  sliceSrt,
-  spanOffset,
-} from './srt.mjs'
+  assignSpeakers,
+  cuesForSpans,
+  formatAss,
+  matchSpeakers,
+  mergeRanges,
+  newSpeaker,
+  withoutRepeats,
+  wordsToCues,
+} from './captions.mjs'
+import { listen } from './speech.mjs'
 
 const input = [
   '-protocol_whitelist',
@@ -31,7 +35,6 @@ const input = [
   'mov,matroska,webm,avi,mpeg,mpegts,asf,flv,ogg,dv,h264,hevc,mxf,rm,3gp,3g2,mj2,mp4,m4a,m4v,nut',
 ]
 const base = ['-hide_banner', '-nostdin', '-y', '-nostats', '-stats_period', '0.1', '-progress', 'pipe:1']
-const binaries = { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' }
 const energyCache = new Map()
 let detection
 
@@ -43,67 +46,6 @@ export function configure(paths) {
 
 export function clearEnergyCache() {
   energyCache.clear()
-}
-
-function runProcess(binary, args, signal, progress, opts = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(binaries[binary] || binary, args.map(String), {
-      signal,
-      cwd: opts.cwd,
-      windowsHide: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    opts.pace?.add(child)
-    let stdout = '',
-      stdoutBuf = '',
-      stderr = '',
-      stderrBuf = ''
-    child.stdout.on('data', (chunk) => {
-      if (!progress) {
-        stdout += chunk
-        return
-      }
-      stdoutBuf += String(chunk)
-      const lines = stdoutBuf.split(/\r?\n/)
-      stdoutBuf = lines.pop() ?? ''
-      for (const line of lines) {
-        const match = line.match(/^out_time_us=(\d+)$/)
-        if (match) progress(Number(match[1]) / 1e6)
-      }
-    })
-    child.stderr.on('data', (chunk) => {
-      const text = String(chunk)
-      stderr = (stderr + text).slice(-120000)
-      if (opts.onStderrLine) {
-        stderrBuf += text
-        const lines = stderrBuf.split(/\r?\n/)
-        stderrBuf = lines.pop() ?? ''
-        for (const line of lines) opts.onStderrLine(line)
-      }
-    })
-    child.once('error', (e) =>
-      reject(e.code === 'ENOENT' ? Error('Gullp! could not find FFmpeg. Reinstall Gullp! to restore it.') : e)
-    )
-    child.once('close', (code) => {
-      if (progress && stdoutBuf) {
-        const match = stdoutBuf.match(/^out_time_us=(\d+)$/)
-        if (match) progress(Number(match[1]) / 1e6)
-      }
-      if (opts.onStderrLine && stderrBuf) opts.onStderrLine(stderrBuf)
-      if (code === 0) resolve({ stdout, stderr })
-      else
-        reject(
-          Error(
-            stderr
-              .split(/\r?\n/)
-              .filter((s) => /error|failed|invalid|unsupported|denied|no space/i.test(s))
-              .slice(-3)
-              .join(' ')
-              .slice(0, 350) || 'FFmpeg could not read or encode this video.'
-          )
-        )
-    })
-  })
 }
 
 const run = runProcess
@@ -539,6 +481,13 @@ function buildVideoSegments(layout) {
   return { parts, streams }
 }
 
+// Change the speed, then pick frames for the output rate. Going from 60 to 30 fps puts every other frame
+// exactly halfway between two output frames, where a tiny timestamp error decides which one is kept and
+// motion judders. Moving everything a sixteenth of a frame later keeps the choice steady.
+function retime(speed, fps) {
+  return `settb=1/90000,setpts=PTS${speed && speed !== 1 ? '/' + speed : ''}+${90000 / fps / 16},fps=${fps}`
+}
+
 // Fades for the output timeline, shared by the export and its quality reference.
 function fadeFilters(edit, duration) {
   const { fadeIn, fadeOut } = fadeValues(edit, duration)
@@ -570,32 +519,6 @@ function audioFilterChain(edit, p, mixed, perTrackDenoise, loudnormStats, durati
   if (fadeOut > 0.01)
     ops.push(`afade=t=out:st=${Math.max(0, duration - fadeOut).toFixed(3)}:d=${fadeOut.toFixed(3)}`)
   return ops
-}
-
-// Build libass force_style string from the user's caption style preferences.
-export function subtitleStyle(captionSettings, p, isGif = false) {
-  const cfg = { ...defaultCaptionSettings, ...(captionSettings || {}) }
-  const portrait = p && p.outputH > p.outputW
-  const baseSizes = portrait ? { small: 11, medium: 14, large: 18 } : { small: 14, medium: 18, large: 24 }
-  const fontSize = baseSizes[cfg.size] || baseSizes.medium
-  const alignment = cfg.position === 'top' ? 8 : cfg.position === 'center' ? 5 : 2
-  const marginV = cfg.position === 'center' ? 0 : isGif ? 16 : 22
-  if (cfg.preset === 'bold') {
-    return (
-      `FontName=Arial,FontSize=${fontSize},Bold=-1,Alignment=${alignment},MarginV=${marginV},` +
-      `PrimaryColour=&H0038C2FF,OutlineColour=&H00000000,BorderStyle=1,Outline=2.5,Shadow=1`
-    )
-  }
-  if (cfg.preset === 'box') {
-    return (
-      `FontName=Arial,FontSize=${fontSize},Alignment=${alignment},MarginV=${marginV},` +
-      `PrimaryColour=&H00FFFFFF,OutlineColour=&H99000000,BackColour=&H99000000,BorderStyle=3,Outline=5,Shadow=0`
-    )
-  }
-  return (
-    `FontName=Arial,FontSize=${fontSize},Alignment=${alignment},MarginV=${marginV},` +
-    `PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1`
-  )
 }
 
 async function measureLoudness(layout, p, edit, targetCh, signal) {
@@ -646,7 +569,7 @@ async function measureLoudness(layout, p, edit, targetCh, signal) {
 }
 
 // Assemble each kept range independently, with audio padded to its video duration and tracks mixed.
-function filters(layout, p, source, sound, format, edit, srtArg, targetCh, loudnormStats, duration) {
+function filters(layout, p, source, sound, format, edit, assArg, targetCh, loudnormStats, duration) {
   const spans = layout.segments
   const { parts, streams } = buildVideoSegments(layout)
   let mixed = false
@@ -673,12 +596,9 @@ function filters(layout, p, source, sound, format, edit, srtArg, targetCh, loudn
       (sound ? (postAudio.length ? '[rawaudio]' : '[audio]') : '')
   )
   if (sound && postAudio.length) allParts.push(`[rawaudio]${postAudio.join(',')}[audio]`)
-  const speedOp = p.speed && p.speed !== 1 ? `setpts=PTS/${p.speed},` : ''
-  const subOp = srtArg
-    ? `subtitles='${srtArg}':force_style='${subtitleStyle(edit?.captionSettings, p, false)}',`
-    : ''
+  const subOp = assArg ? `subtitles=${assArg},` : ''
   allParts.push(
-    `[joined]${speedOp}fps=${p.frameRate},crop=${p.w}:${p.h}:${p.x}:${p.y},` +
+    `[joined]${retime(p.speed, p.frameRate)},crop=${p.w}:${p.h}:${p.x}:${p.y},` +
       `scale=${p.outputW}:${p.outputH}:flags=lanczos,` +
       (source.hdr ? toneMap : '') +
       `setsar=1,${subOp}${fadeFilters(edit, duration)}format=${format}[out]`
@@ -686,16 +606,13 @@ function filters(layout, p, source, sound, format, edit, srtArg, targetCh, loudn
   return allParts.join(';')
 }
 
-function gifFilters(layout, p, source, height, width, fps, colors, srtArg, edit, duration) {
+function gifFilters(layout, p, source, height, width, fps, colors, assArg, edit, duration) {
   const spans = layout.segments
   const { parts, streams } = buildVideoSegments(layout)
   parts.push(streams.join('') + `concat=n=${spans.length}:v=1:a=0[joined]`)
-  const speedOp = p.speed && p.speed !== 1 ? `setpts=PTS/${p.speed},` : ''
-  const subOp = srtArg
-    ? `subtitles='${srtArg}':force_style='${subtitleStyle(edit?.captionSettings, { ...p, outputW: width, outputH: height }, true)}',`
-    : ''
+  const subOp = assArg ? `subtitles=${assArg},` : ''
   parts.push(
-    `[joined]${speedOp}fps=${fps},crop=${p.w}:${p.h}:${p.x}:${p.y},` +
+    `[joined]${retime(p.speed, fps)},crop=${p.w}:${p.h}:${p.x}:${p.y},` +
       `scale=${width}:${height}:flags=lanczos,` +
       (source.hdr ? toneMap : '') +
       `setsar=1,${subOp}${fadeFilters(edit, duration)}split[s0][s1];` +
@@ -705,83 +622,102 @@ function gifFilters(layout, p, source, height, width, fps, colors, srtArg, edit,
   return parts.join(';')
 }
 
-async function transcribe(layout, p, edit, modelPath, srtPath, signal, report, modelLabel) {
-  const targetCh = 1
-  const spans = layout.segments
-  const inputs = layout.inputs
-  // Always transcribe at 1x speed for better Whisper accuracy and speed-independent caching.
-  const baseEdit = { ...edit }
-  const basePlan = { ...p, speed: 1 }
-  const { parts, streams, mixed, perTrackDenoise } = buildAudioSegments(layout, basePlan, baseEdit, targetCh)
+const micTitle = /\bmic(rophone)?\b|^(me|my voice)$/i
+
+// Write the chosen tracks as one plain recording for the speech engines, always at normal speed.
+async function speechAudio(layout, p, edit, tracks, dest, signal) {
+  const { parts, streams, mixed, perTrackDenoise } = buildAudioSegments(layout, { ...p, tracks }, edit, 1)
   const ops = []
   if (mixed) ops.push('alimiter=limit=0.95:level=0')
   if (edit.denoise && !perTrackDenoise) ops.push('afftdn=nf=-25')
-  ops.push('aformat=sample_rates=16000:channel_layouts=mono')
-  const lang = captionLangSet.has(edit?.captionSettings?.language) ? edit.captionSettings.language : 'auto'
-  const dir = path.dirname(srtPath)
-  const relSrt = path.basename(srtPath)
-  const rawSeconds = spans.reduce((sum, s) => sum + s.length, 0)
-  const label = modelLabel || 'Whisper'
-  const gpuModes = edit.whisperGpu ? [true, false] : [false]
-  let lastErr
-  for (let i = 0; i < gpuModes.length; i++) {
-    const useGpu = gpuModes[i]
-    const filterOps = [
-      ...ops,
-      `whisper=model='${filterPath(modelPath)}':language=${lang}:destination='${filterPath(relSrt)}':format=srt:max_len=42:use_gpu=${useGpu}`,
-    ]
-    const graph = [
-      ...parts,
-      streams.join('') + `concat=n=${spans.length}:v=0:a=1[joined]`,
-      `[joined]${filterOps.join(',')}[out]`,
-    ].join(';')
-    try {
-      await run(
-        'ffmpeg',
-        [
-          ...base,
-          ...inputs,
-          '-vn',
-          '-sn',
-          '-dn',
-          '-filter_complex',
-          graph,
-          '-map',
-          '[out]',
-          '-f',
-          'null',
-          '-',
-        ],
-        signal,
-        (t) =>
-          report(
-            'Transcribing speech',
-            clamp(t / Math.max(0.1, rawSeconds), 0, 1),
-            `${label} · ${useGpu ? 'GPU' : 'local'}`
-          ),
-        { cwd: dir }
-      )
-      const text = await readFile(srtPath, 'utf8').catch(() => '')
-      return parseSrt(text)
-    } catch (e) {
-      lastErr = e
-      if (signal?.aborted || i === gpuModes.length - 1) throw e
-    }
-  }
-  throw lastErr
+  ops.push('aformat=sample_fmts=s16:sample_rates=16000:channel_layouts=mono')
+  const graph = [
+    ...parts,
+    streams.join('') + `concat=n=${streams.length}:v=0:a=1[joined]`,
+    `[joined]${ops.join(',')}[out]`,
+  ].join(';')
+  await run(
+    'ffmpeg',
+    [...base, ...layout.inputs, '-vn', '-sn', '-dn', '-filter_complex', graph, '-map', '[out]', dest],
+    signal
+  )
 }
 
-export async function transcribeCues(file, source, request, modelPath, signal, report, modelLabel) {
-  const edit = { ...request }
+// Caption the given stretches of the source. Everything returned is in the source's own time, so it
+// stays right when the clip is trimmed, cut or sped up later. Pass the `known` track when adding to it,
+// and the same people keep the same speaker numbers.
+export async function transcribe(file, source, request, ranges, options, signal, report, known) {
+  const { runtime, models, model, speakers, pace } = options
+  const edit = { ...request, speed: 1 }
   const p = plan(source, edit)
-  if (!source.audio || !p.tracks.length || !p.spans.length) return []
-  const layout = layoutSpans(file, p.spans)
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'gullp-srt-'))
+  const empty = { cues: [], speakers: [], ranges }
+  if (!source.audio || !p.tracks.length || !ranges.length) return empty
+  // Listen a little past each end so no word is cut in half, and far enough into the part that already
+  // has captions to recognise the voices.
+  const margin = speakers && known?.speakers.length ? 20 : 1
+  const spans = mergeRanges(
+    ranges.map(([a, b]) => [Math.max(0, a - margin), Math.min(source.duration, b + margin)]),
+    1
+  )
+  const layout = layoutSpans(file, spans)
+  const folder = await mkdtemp(path.join(models, 'work-'))
+  const work = path.basename(folder)
   try {
-    const srtPath = path.join(dir, 'captions.srt')
-    return await transcribe(layout, p, edit, modelPath, srtPath, signal, report, modelLabel)
+    report('Listening to your video', 0)
+    await speechAudio(layout, p, edit, p.tracks, path.join(folder, 'audio.wav'), signal)
+    const mic = speakers
+      ? p.tracks.find((t) => micTitle.test(source.audioTracks?.[t]?.title || ''))
+      : undefined
+    if (mic != null) await speechAudio(layout, p, edit, [mic], path.join(folder, 'mic.wav'), signal)
+    // The recording plays the stretches back to back. Find each one's place in it.
+    let at = 0
+    const places = spans.map(([a, b]) => ({ from: at, to: (at += b - a), shift: a }))
+    const language = edit.captionSettings?.language
+    const heard = await listen(
+      { runtime, models, work, signal, report, pace },
+      {
+        wav: `${work}/audio.wav`,
+        mic: mic == null ? undefined : `${work}/mic.wav`,
+        spans: places.map(({ from, to }) => [from, to]),
+        model,
+        language: captionLangSet.has(language) ? language : 'auto',
+        speakers,
+        gpu: !!edit.whisperGpu,
+      }
+    )
+    const toSource = (item) => {
+      const middle = (item.start + item.end) / 2
+      const { from, to, shift } = places.find((x) => middle <= x.to) || places.at(-1)
+      const move = (t) => +(clamp(t, from, to) - from + shift).toFixed(3)
+      return { ...item, start: move(item.start), end: move(item.end) }
+    }
+    const wanted = ({ start, end }) =>
+      ranges.some(([a, b]) => (start + end) / 2 >= a && (start + end) / 2 < b)
+    const segments = heard.segments.map(toSource)
+    const cues = heard.words
+      ? wordsToCues(
+          withoutRepeats(
+            assignSpeakers(heard.words.map(toSource), segments).filter(wanted),
+            known?.cues || [],
+            ranges
+          )
+        )
+      : assignSpeakers(heard.lines.map(toSource), segments).filter(wanted)
+    // Number people in the order they first speak, after anyone who is already in the track.
+    const match = known ? matchSpeakers(segments, known.cues) : new Map()
+    let next = known ? known.speakers.reduce((max, s) => Math.max(max, s.id + 1), 0) : 0
+    const found = new Map()
+    for (const cue of cues) {
+      if (cue.speaker == null) continue
+      const heardAs = cue.speaker
+      if (!match.has(heardAs)) match.set(heardAs, next++)
+      cue.speaker = match.get(heardAs)
+      if (!found.has(cue.speaker))
+        found.set(cue.speaker, newSpeaker(cue.speaker, heardAs === heard.you ? 'You' : undefined))
+    }
+    return { cues, speakers: [...found.values()], ranges }
   } finally {
-    await rm(dir, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
+    await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {})
   }
 }
 
@@ -799,7 +735,7 @@ function capBeforeSize(w, h, maxSide = 1920, sar = 1) {
 // compression counts against the score. When `beforeOutput` is provided, emit a frame-matched,
 // fast-seeking reference video from the exact same decode pass.
 async function measureQuality(sourceFile, encodedFile, spans, p, source, signal, extras = {}) {
-  const { srtArg, edit, duration = lengthOf(spans) / (p.speed || 1), cwd, beforeOutput } = extras
+  const { assArg, edit, duration = lengthOf(spans) / (p.speed || 1), cwd, beforeOutput } = extras
   let beforeReady = false
   let beforeWidth
   let beforeHeight
@@ -807,7 +743,6 @@ async function measureQuality(sourceFile, encodedFile, spans, p, source, signal,
     const layout = layoutSpans(sourceFile, spans)
     const inputs = layout.inputs
     const { parts: refParts, streams: refStreams } = buildVideoSegments(layout)
-    const speedOp = p.speed && p.speed !== 1 ? `setpts=PTS/${p.speed},` : ''
     // When the export has audio and multiple segments, concat=v=1:a=1 advances each cut boundary to
     // max(video_dur, audio_dur). Mirror that exact timing with silent dummy audio so cuts never drift.
     const matchAudioCuts = !!(p.sound && layout.segments.length > 1)
@@ -827,10 +762,7 @@ async function measureQuality(sourceFile, encodedFile, spans, p, source, signal,
     const { beforeWidth: refW, beforeHeight: refH } = capBeforeSize(p.w, p.h, 1280, source.sar)
     const nThreads = Math.max(1, Math.min(8, cores))
     const hdr = source.hdr ? toneMap : ''
-    const extrasOps =
-      (srtArg
-        ? `subtitles='${srtArg}':force_style='${subtitleStyle(edit?.captionSettings, p, false)}',`
-        : '') + fadeFilters(edit, duration)
+    const extrasOps = (assArg ? `subtitles=${assArg},` : '') + fadeFilters(edit, duration)
     if (beforeOutput) {
       if (extrasOps) {
         beforeWidth = p.outputW
@@ -859,7 +791,7 @@ async function measureQuality(sourceFile, encodedFile, spans, p, source, signal,
         ...refParts,
         ...dummyAudioParts,
         refConcat,
-        `[r0]${speedOp}fps=${p.frameRate},crop=${p.w}:${p.h}:${p.x}:${p.y},${refPipeline}`,
+        `[r0]${retime(p.speed, p.frameRate)},crop=${p.w}:${p.h}:${p.x}:${p.y},${refPipeline}`,
         `[${distIdx}:V:0]setpts=PTS-STARTPTS,fps=${p.frameRate},scale=${refW}:${refH}:flags=bicubic,setsar=1,format=yuv420p[dist]`,
         `[dist][ref]${metric}`,
       ].join(';')
@@ -998,8 +930,14 @@ function videoOptions(encoder, rate, slow, opts = {}) {
   const vp9Tiles = outputW >= 1024 ? 2 : outputW >= 512 ? 1 : 0
   const preset = cpuPresets(workload, slow)
   // Lookahead improves bit allocation on Intel. Older drivers may refuse it, which retries without.
-  const qsvTuning =
-    basicGpu || !/^(h264|hevc)_qsv$/.test(encoder) ? [] : ['-extbrc', 1, '-look_ahead_depth', 20]
+  // H.264 must not combine it with extbrc: the encoder reports success but no player can decode the file.
+  const qsvTuning = basicGpu
+    ? []
+    : encoder === 'h264_qsv'
+      ? ['-look_ahead', 1, '-look_ahead_depth', 20]
+      : encoder === 'hevc_qsv'
+        ? ['-extbrc', 1, '-look_ahead_depth', 20]
+        : []
   if (qualityMode) {
     if (encoder === 'libx264') return ['-crf', crf, '-preset', preset.x264]
     if (encoder === 'libx265') return ['-crf', crf, '-preset', preset.x265, '-x265-params', 'log-level=error']
@@ -1156,61 +1094,21 @@ export async function encode(file, source, request, output, previewAt, signal, r
   const logs = await mkdtemp(path.join(path.dirname(output), 'pass-'))
   const log = path.join(logs, 'pass')
   try {
-    let srtArg
+    // Libass reads the captions from the working folder, which avoids escaping the user's paths.
+    let assArg
     let captionsEmpty = false
-    let usedCues
     if (edit.captions && source.audio && p.tracks.length > 0) {
-      const provided = Array.isArray(options.captionCues)
-        ? options.captionCues
-        : Array.isArray(edit.captionCues)
-          ? edit.captionCues
-          : undefined
-      const srtPath = path.join(logs, 'captions.srt')
-      if (provided) {
-        const timed = options.cuesAtBaseSpeed ? scaleCues(provided, p.speed) : provided
-        let localCues = timed
-        if (part && part.total > 1) {
-          const prevPartsLen = Array.from({ length: part.index }, (_, idx) =>
-            lengthOf(sliceSpans(whole.spans, idx, part.total))
-          ).reduce((sum, l) => sum + l, 0)
-          const partOffset = prevPartsLen / (p.speed || 1)
-          localCues = sliceSrt(timed, partOffset, partOffset + seconds)
-        } else if (preview && spans.length) {
-          const prevOffset = spanOffset(whole.spans, spans[0][0]) / (p.speed || 1)
-          localCues = sliceSrt(timed, prevOffset, prevOffset + seconds)
-        }
-        if (localCues.length) {
-          const content = formatSrt(localCues)
-          if (content) {
-            await writeFile(srtPath, content, 'utf8')
-            srtArg = 'captions.srt'
-          } else captionsEmpty = true
-        } else {
-          captionsEmpty = true
-        }
-        usedCues = provided
-      } else {
-        if (!options.captionModel)
-          throw Error('Download the speech model in Settings or turn off auto captions.')
-        const baseCues = await transcribe(
-          audioLayout,
-          p,
-          edit,
-          options.captionModel,
-          srtPath,
-          signal,
-          report,
-          options.captionModelLabel
+      const track = options.captionTrack || edit.captionTrack
+      if (!track) throw Error('Download a speech model in Settings or turn off auto captions.')
+      const cues = cuesForSpans(track.cues, spans, p.speed)
+      captionsEmpty = !cues.length
+      if (cues.length) {
+        assArg = 'captions.ass'
+        await writeFile(
+          path.join(logs, assArg),
+          formatAss(cues, track.speakers, edit.captionSettings, p, isGif),
+          'utf8'
         )
-        const timed = scaleCues(baseCues, p.speed)
-        if (timed.length) {
-          await writeFile(srtPath, formatSrt(timed), 'utf8')
-          srtArg = 'captions.srt'
-          usedCues = options.cuesAtBaseSpeed ? baseCues : timed
-        } else {
-          captionsEmpty = true
-          usedCues = []
-        }
       }
     }
     if (isGif) {
@@ -1231,7 +1129,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
             ...base,
             ...audioLayout.inputs,
             '-filter_complex',
-            gifFilters(audioLayout, p, source, height, width, fps, colors, srtArg, edit, seconds),
+            gifFilters(audioLayout, p, source, height, width, fps, colors, assArg, edit, seconds),
             '-map',
             '[out]',
             '-loop',
@@ -1251,10 +1149,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
             try {
               const beforeOutput = path.join(path.dirname(output), 'before.mp4')
               const { parts: bParts, streams: bStreams } = buildVideoSegments(audioLayout)
-              const speedOp = p.speed && p.speed !== 1 ? `setpts=PTS/${p.speed},` : ''
-              const subOp = srtArg
-                ? `subtitles='${srtArg}':force_style='${subtitleStyle(edit?.captionSettings, { ...p, outputW: width, outputH: height }, true)}',`
-                : ''
+              const subOp = assArg ? `subtitles=${assArg},` : ''
               const extrasOps = subOp + fadeFilters(edit, seconds)
               if (extrasOps) {
                 beforeWidth = width
@@ -1265,7 +1160,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
               const graph = [
                 ...bParts,
                 `${bStreams.join('')}concat=n=${bStreams.length}:v=1:a=0[r0]`,
-                `[r0]${speedOp}fps=${fps},crop=${p.w}:${p.h}:${p.x}:${p.y},scale=${beforeWidth}:${beforeHeight}:flags=bicubic,` +
+                `[r0]${retime(p.speed, fps)},crop=${p.w}:${p.h}:${p.x}:${p.y},scale=${beforeWidth}:${beforeHeight}:flags=bicubic,` +
                   `${source.hdr ? toneMap : ''}setsar=1,${extrasOps}format=yuv420p[before]`,
               ].join(';')
               await run(
@@ -1322,7 +1217,6 @@ export async function encode(file, source, request, output, previewAt, signal, r
             beforeWidth: beforeFile ? beforeWidth : undefined,
             beforeHeight: beforeFile ? beforeHeight : undefined,
             captionsEmpty,
-            captionCues: usedCues,
           }
         }
         const ratioScale = Math.sqrt((limit * 0.85) / size)
@@ -1350,7 +1244,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
       ...base,
       ...layout.inputs,
       '-filter_complex',
-      filters(layout, p, source, sound, pixelFormat(encoder), edit, srtArg, targetCh, loudnormStats, seconds),
+      filters(layout, p, source, sound, pixelFormat(encoder), edit, assArg, targetCh, loudnormStats, seconds),
       '-map',
       '[out]',
       '-c:v',
@@ -1511,7 +1405,7 @@ export async function encode(file, source, request, output, previewAt, signal, r
           report('Measuring quality', 0.96, 'Comparing frames')
           const beforeOutput = path.join(path.dirname(output), 'before.mp4')
           const measured = await measureQuality(file, output, spans, p, source, signal, {
-            srtArg,
+            assArg,
             edit,
             duration: seconds,
             cwd: logs,
@@ -1541,7 +1435,6 @@ export async function encode(file, source, request, output, previewAt, signal, r
           beforeHeight,
           quality,
           captionsEmpty,
-          captionCues: usedCues,
         }
       }
       rate = Math.floor(rate - ((size - limit * 0.95) * 8) / seconds / 1000)

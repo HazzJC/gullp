@@ -90,6 +90,7 @@
   select,
   .timeField,
   .cueTimes input,
+  .person,
   .cueText {
     color: var(--ink);
     background: var(--raised);

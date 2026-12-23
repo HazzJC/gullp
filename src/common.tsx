@@ -94,6 +94,12 @@ export function Toast({ notice, done }: { notice: Notice; done: () => void }) {
   )
 }
 
+// What Discord accepts per upload on each plan.
+const discordLimits: [number, string][] = [
+  [20, 'Discord Free'],
+  [50, 'Nitro Basic'],
+  [1000, 'Nitro'],
+]
 export function Targets({
   value,
   change,
@@ -106,7 +112,7 @@ export function Targets({
   useMiB?: boolean
 }) {
   const unit = useMiB ? 'MiB' : 'MB'
-  const custom = ![10, 50, 500].includes(value)
+  const custom = !discordLimits.some(([size]) => size === value)
   const input = useRef<HTMLInputElement>(null)
   // Undo, redo and restored preferences also change the field outside typing.
   useEffect(() => {
@@ -123,7 +129,7 @@ export function Targets({
         </div>
       </div>
       <div className="presetRow">
-        {[10, 50, 500].map((n, i) => (
+        {discordLimits.map(([n, plan]) => (
           <button
             key={n}
             className={'preset ' + (value === n ? 'active' : '')}
@@ -136,7 +142,7 @@ export function Targets({
             <span>
               {n} {unit}
             </span>
-            {!mini && <small>{['Discord Free', 'Nitro Basic', 'Nitro'][i]}</small>}
+            {!mini && <small>{plan}</small>}
             {!mini && value === n && <CheckCircle2 size={19} />}
           </button>
         ))}

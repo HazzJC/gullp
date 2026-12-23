@@ -120,7 +120,9 @@ export function useGlide(value: number) {
   const left = useRef<HTMLElement>(null)
   const goal = useRef(value)
   const origin = useRef({ value, at: performance.now() })
-  if (value < goal.current - 0.02) origin.current = { value, at: performance.now() }
+  // A resumed download starts partway, and what it already had says nothing about its speed.
+  const resumed = goal.current < 0.02 && value > 0.1
+  if (value < goal.current - 0.02 || resumed) origin.current = { value, at: performance.now() }
   goal.current = value
   useEffect(() => {
     let frame: number

@@ -310,7 +310,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     // Closing the result keeps the export until it is replaced.
     await page.locator('dialog').getByTitle('Close').click()
     await closed(page)
-    await page.getByRole('button', { name: '10 MB', exact: true }).click()
+    await page.getByRole('button', { name: '20 MB', exact: true }).click()
     await page.getByRole('button', { name: /Unsaved export/ }).click()
     await page.getByText('Ready to share!').waitFor()
     assert.match(await page.locator('.finished h2').innerText(), /0\.4 MB/)
@@ -522,7 +522,7 @@ test('background playback copy and keeping an original that already fits', async
     const errors = []
     page.on('pageerror', (e) => errors.push(e.message))
     await page.locator('.homeCrew .press').waitFor()
-    await page.getByRole('button', { name: /500 MB/ }).click()
+    await page.getByRole('button', { name: /1000 MB/ }).click()
     await app.evaluate(({ dialog }, file) => {
       dialog.showOpenDialog = async () => ({ filePaths: [file] })
     }, mkv)

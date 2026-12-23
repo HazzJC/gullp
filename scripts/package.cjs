@@ -7,13 +7,15 @@ const pngToIco = require('png-to-ico').default
 const pkg = require('../package.json')
 const appName = pkg.productName || 'Gullp!'
 
-// FFmpeg ships beside the app in resources/ffmpeg, where desktop/main.cjs looks first.
-async function bundleFFmpeg(resources) {
-  const { ensure } = await import('./ffmpeg.mjs')
-  const vendor = await ensure()
-  const dest = path.join(resources, 'ffmpeg')
-  fs.rmSync(dest, { recursive: true, force: true })
-  fs.cpSync(vendor, dest, { recursive: true, filter: (file) => path.basename(file) !== 'build.json' })
+// FFmpeg and the speech engine ship beside the app in resources, where desktop/main.cjs looks first.
+async function bundleTools(resources) {
+  for (const tool of ['ffmpeg', 'speech']) {
+    const { ensure } = await import(`./${tool}.mjs`)
+    const vendor = await ensure()
+    const dest = path.join(resources, tool)
+    fs.rmSync(dest, { recursive: true, force: true })
+    fs.cpSync(vendor, dest, { recursive: true, filter: (file) => path.basename(file) !== 'build.json' })
+  }
 }
 
 // The interface is in English. Chromium's other languages only add 48 MB.
@@ -34,7 +36,7 @@ async function buildMac() {
   const dest = path.join(resources, 'app')
   fs.mkdirSync(dest, { recursive: true })
   for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
-  await bundleFFmpeg(resources)
+  await bundleTools(resources)
   const plist = path.join(bundle, 'Contents/Info.plist')
   fs.writeFileSync(
     plist,
@@ -62,7 +64,7 @@ async function build() {
   })
   fs.mkdirSync(dest, { recursive: true })
   for (const file of appFiles) fs.cpSync(file, path.join(dest, file), { recursive: true })
-  await bundleFFmpeg(path.join(output, 'resources'))
+  await bundleTools(path.join(output, 'resources'))
   const png = await sharp(
     new Resvg(fs.readFileSync('assets/icon.svg'), { fitTo: { mode: 'width', value: 256 } }).render().asPng()
   )
