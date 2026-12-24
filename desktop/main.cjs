@@ -478,13 +478,15 @@ function scheduleInboxRefresh() {
   }, 1800) // Wait past scanInbox's 1.5 second guard for files still being written.
 }
 
+let watchRound = 0
 function startInboxWatchers() {
+  const round = ++watchRound
   for (const w of watchers.splice(0)) {
     try {
       w.close()
     } catch {}
   }
-  for (const [dir, , depth] of recordingFolders()) {
+  const watch = (dir, depth) => {
     try {
       const w = fs.watch(dir, { recursive: depth > 0 && (process.platform === 'win32' || mac) }, () =>
         scheduleInboxRefresh()
@@ -492,6 +494,16 @@ function startInboxWatchers() {
       w.on('error', () => {})
       watchers.push(w)
     } catch {}
+  }
+  for (const [dir, , depth] of recordingFolders()) {
+    // macOS asks before an app may look at the desktop, and fs.watch freezes the whole app until that is
+    // answered. Reading the folder first does the waiting in the background.
+    if (mac)
+      fsp.readdir(dir).then(
+        () => round === watchRound && watch(dir, depth),
+        () => {}
+      )
+    else watch(dir, depth)
   }
 }
 
@@ -1583,6 +1595,7 @@ ipcMain.on('open-ready', (event) => {
 app.on('window-all-closed', () => app.quit())
 // Direct app.quit() skips window-all-closed. Wait for file handles and jobs in either case.
 app.once('will-quit', async (event) => {
+  watchRound++
   for (const w of watchers.splice(0)) {
     try {
       w.close()
