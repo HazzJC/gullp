@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import os from 'node:os'
 import { existsSync } from 'node:fs'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import {
@@ -20,6 +20,7 @@ import {
 } from '../desktop/engine.mjs'
 import { kept, excerpt, plan, pickDevice, sliceSpans, splitCount } from '../desktop/plan.mjs'
 import { parseSrt, formatSrt } from '../desktop/srt.mjs'
+import { pages, relink } from '../scripts/links.mjs'
 import {
   assignSpeakers,
   captionKey,
@@ -1342,4 +1343,14 @@ test('short, noisy clips still fit when the encoder lands far over its rate', as
   const settings = { ...edit, end: s.duration, target: 1, encoder: 'cpu', keepOriginal: false }
   const { bytes } = await encode(input, s, settings, file('out.mp4'), null, undefined, ignore)
   assert.ok(bytes <= 1e6 && bytes > 5e5, `${bytes} bytes`)
+})
+
+test('the README and website link to the current version', async () => {
+  const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
+  for (const page of pages) {
+    const text = await readFile(page, 'utf8')
+    assert.match(text, /releases\/download\/v/)
+    assert.equal(text, relink(text, version), `${page} is out of date: run node scripts/links.mjs`)
+    assert.ok(relink(text, '9.8.7').includes('/v9.8.7/Gullp-Setup-9.8.7.exe'))
+  }
 })

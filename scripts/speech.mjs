@@ -2,9 +2,9 @@
 // vendor/speech/<platform>-<arch>. Usage: node scripts/speech.mjs [--target win32-x64|darwin-arm64|darwin-x64]
 //
 // Speaker detection needs a newer sherpa-onnx than the latest release (2.0.4), so this uses a nightly
-// build. Nightly files are replaced every day at the same address, so keep the archive in
-// vendor/archives: it is used first, and always checked against the hash below. When a release newer
-// than 2.0.4 is out, point `url` at it, update the hashes and this note can go.
+// build. Its authors replace those every day, so ours are copied to Gullp!'s own "speech-engine"
+// release on GitHub, with the start of the hash in each file name. To move to another build, upload
+// its three archives there under names of the same form, then update `version` and the hashes.
 import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync } from 'node:fs'
 import { chmod, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -16,8 +16,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const version = '2.0.4 nightly a6201488'
-const nightly = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/nightly/'
+const version = '2.0.4 nightly ad851e93'
+const copies = 'https://github.com/HazzJC/gullp/releases/download/speech-engine/'
 const windowsFiles = [
   'bin/sherpa-onnx-offline.exe',
   'bin/sherpa-onnx-online-speaker-diarization.exe',
@@ -55,12 +55,12 @@ async function hashOf(file) {
   return hash.digest('hex')
 }
 
-// The archive's file name includes its hash, so a build for another version never mixes in.
+// Downloads are kept in vendor/archives. The hash in each name stops different builds mixing.
 async function archiveFor({ name, sha256 }) {
   const dir = path.join(root, 'vendor/archives')
   const file = path.join(dir, `${name}-${sha256.slice(0, 12)}.tar.bz2`)
   if (existsSync(file) && (await hashOf(file)) === sha256) return file
-  const url = nightly + name + '.tar.bz2'
+  const url = copies + path.basename(file)
   console.log('Downloading ' + url)
   const response = await fetch(url)
   if (!response.ok || !response.body) throw Error(`Download failed (${response.status}): ${url}`)
@@ -69,11 +69,7 @@ async function archiveFor({ name, sha256 }) {
   try {
     await pipeline(Readable.fromWeb(response.body), createWriteStream(partial))
     if ((await hashOf(partial)) !== sha256)
-      throw Error(
-        `The nightly speech engine has been replaced by a newer build.\n` +
-          `  Copy ${path.basename(file)} into vendor/archives from a computer that has it, or test the\n` +
-          `  newer build and update the hash in scripts/speech.mjs.`
-      )
+      throw Error(`The speech engine download doesn't match its expected hash. Try again: ${url}`)
     await rename(partial, file)
   } finally {
     await rm(partial, { force: true })

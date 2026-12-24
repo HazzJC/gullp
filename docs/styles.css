@@ -218,7 +218,7 @@ a:hover {
 }
 
 .hero-head {
-  max-width: 740px;
+  max-width: 840px;
   margin: 0 auto 40px;
   text-align: center;
 }
@@ -265,6 +265,80 @@ a:hover {
   flex-wrap: wrap;
   justify-content: center;
   gap: 12px;
+}
+
+.dl {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 262px;
+  padding: 12px 18px 16px;
+  border-radius: 12px;
+  background: var(--gold);
+  box-shadow: inset 0 -4px #dd9511;
+  color: var(--gold-ink);
+  text-align: left;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  transition: transform 0.15s ease, background-color 0.2s ease;
+}
+
+.dl:hover {
+  background: #ffc94f;
+  text-decoration: none;
+  transform: translateY(-1px);
+}
+
+.dl b,
+.dl small {
+  display: block;
+}
+
+.dl b {
+  font-size: 16.5px;
+  font-weight: 750;
+}
+
+.dl small {
+  font-size: 13.5px;
+  font-weight: 600;
+  opacity: 0.82;
+}
+
+.hero-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 22px;
+  margin: 18px 0 0;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.install-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.install-grid ol {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 14.5px;
+  color: var(--muted);
+}
+
+.install-grid li {
+  margin-bottom: 6px;
+}
+
+.install-grid strong {
+  color: var(--ink);
+}
+
+.install-grid p {
+  margin-top: 10px;
 }
 
 /* Interactive Day/Night Harbour Split Showcase */
@@ -323,31 +397,6 @@ a:hover {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
   font-size: 13px;
   font-weight: 800;
-}
-
-.split-badge {
-  position: absolute;
-  top: 14px;
-  padding: 5px 11px;
-  border-radius: 8px;
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  z-index: 4;
-  pointer-events: none;
-  backdrop-filter: blur(8px);
-}
-
-.split-badge.left {
-  left: 14px;
-  background: rgba(243, 249, 251, 0.88);
-  color: #142f41;
-}
-
-.split-badge.right {
-  right: 14px;
-  background: rgba(11, 23, 40, 0.84);
-  color: #ffdb80;
 }
 
 .split-caption {
@@ -715,6 +764,9 @@ footer.site-footer {
   }
   .feat-grid {
     grid-template-columns: 1fr 1fr;
+  }
+  .install-grid {
+    grid-template-columns: 1fr;
   }
   .nav {
     display: none;

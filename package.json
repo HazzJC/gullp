@@ -13,7 +13,8 @@
     "test:ui": "npm run build && node tests/desktop.cjs",
     "ffmpeg": "node scripts/ffmpeg.mjs",
     "speech": "node scripts/speech.mjs",
-    "capture": "npm run build && node scripts/capture.cjs"
+    "capture": "npm run build && node scripts/capture.cjs",
+    "version": "node scripts/links.mjs && git add README.md docs/index.html"
   },
   "dependencies": {
     "@fontsource-variable/dm-sans": "^5.3.1",

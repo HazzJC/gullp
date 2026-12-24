@@ -55,8 +55,8 @@
   // Tabbed screen tour
   const tourData = {
     editor: {
-      day: 'media/editor-day.png',
-      night: 'media/editor-night.png',
+      day: 'media/editor-day.webp',
+      night: 'media/editor-night.webp',
       alt: 'Gullp! video editor with timeline handles and live size estimate',
       title: 'Simple timeline with live size estimate',
       desc: 'Trim the start and end, cut out up to 50 middle sections, or spot quiet and loud parts automatically while watching the estimated file size update live.',
@@ -66,9 +66,21 @@
         'Presets, quality mode, speeds from 0.5× to 4×, fades, audio track mixing and Auto captions',
       ],
     },
+    captions: {
+      day: 'media/captions.webp',
+      night: 'media/captions.webp',
+      alt: 'Gullp! captions with a colour for each person talking',
+      title: "Captions that know who's talking",
+      desc: 'Gullp! writes captions on your computer, tells up to eight people apart and gives each one a colour.',
+      bullets: [
+        'Your own lines are labelled "You" when your mic has its own track',
+        'Fix words, rename people or change who said it',
+        'Captions stay in place when you trim, cut or change the speed',
+      ],
+    },
     compare: {
-      day: 'media/compare-night.png',
-      night: 'media/compare-night.png',
+      day: 'media/compare-night.webp',
+      night: 'media/compare-night.webp',
       alt: 'Gullp! before and after comparison slider with quality score',
       title: 'See how it looks before exporting',
       desc: 'Preview creates a short 3, 5, 10, or 15 second test clip so you can check sharpness and quality before compressing the whole video.',
@@ -79,8 +91,8 @@
       ],
     },
     export: {
-      day: 'media/export-ready.png',
-      night: 'media/export-ready.png',
+      day: 'media/export-ready.webp',
+      night: 'media/export-ready.webp',
       alt: 'Gullp! Ready to share card with drag-into-Discord and clipboard copy',
       title: 'Straight into Discord in one move',
       desc: 'Every finished video is checked against your chosen limit and automatically retried slightly smaller if it ever comes out too big.',
@@ -91,8 +103,8 @@
       ],
     },
     harbour: {
-      day: 'media/harbour-day.png',
-      night: 'media/harbour-night.png',
+      day: 'media/harbour-day.webp',
+      night: 'media/harbour-night.webp',
       alt: 'Gullp! coastal harbour welcome screen with animated seagull crew',
       title: 'Coastal harbour, day or night',
       desc: 'Drop any video onto the shore, open a file with Ctrl+O, or click Try a sample to test compression right away.',

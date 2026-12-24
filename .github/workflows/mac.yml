@@ -36,7 +36,6 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
-      # The speech engine is a nightly build that its authors replace every day, so keep our copy.
       - uses: actions/cache@v6
         with:
           path: vendor/archives

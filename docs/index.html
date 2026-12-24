@@ -3,17 +3,18 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Gullp! | Shrink videos for Discord, right on your PC</title>
+    <title>Gullp! | Shrink videos to fit Discord, right on your computer</title>
     <meta
       name="description"
       content="A free Windows and Mac app that shrinks videos to fit Discord's upload limits. Trim, crop, compare before and after, and drag straight into chat."
     />
-    <meta property="og:title" content="Gullp! | Shrink videos for Discord, right on your PC" />
+    <meta property="og:title" content="Gullp! | Shrink videos to fit Discord, right on your computer" />
     <meta
       property="og:description"
-      content="Pick a Discord size limit, trim out the boring bits, compare before and after, and drag the clip straight into chat. Works offline on your PC."
+      content="Pick a Discord size limit, trim out the boring bits, compare before and after, and drag the clip straight into chat. Free for Windows and Mac."
     />
-    <meta property="og:image" content="media/og-preview.png" />
+    <meta property="og:image" content="https://hazzjc.github.io/gullp/media/og-preview.png" />
+    <meta property="og:url" content="https://hazzjc.github.io/gullp/" />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" type="image/svg+xml" href="icon.svg" />
@@ -35,6 +36,7 @@
         <nav class="nav" aria-label="Primary">
           <a href="#new">What's new</a>
           <a href="#demo">Demo</a>
+          <a href="#install">Install</a>
           <a href="#features">Features</a>
           <a href="#hardware">Formats</a>
           <a href="#build">Build</a>
@@ -71,7 +73,7 @@
           <div class="hero-head">
             <div class="eyebrow">
               <span class="eyebrow-dot" aria-hidden="true"></span>
-              v1.3.1 · Free for Windows and Mac · Works offline
+              <span data-version>v1.3.1</span> · Free for Windows and Mac · Works offline
             </div>
             <h1>Shrink videos to fit Discord, right on your computer.</h1>
             <p class="hero-sub">
@@ -80,30 +82,33 @@
               and drag the finished clip straight into chat.
             </p>
             <div class="hero-cta">
-              <a class="btn btn-primary" href="https://github.com/HazzJC/gullp/releases/latest" target="_blank" rel="noopener">
-                Download for Windows or Mac
+              <a class="dl" href="https://github.com/HazzJC/gullp/releases/download/v1.3.1/Gullp-Setup-1.3.1.exe">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M1 3.5l9.5-1.3v9.1H1zM11.7 2l11.3-1.6v10.9H11.700zM1 12.600h9.500v9.100L1 20.400zM11.700 12.600H23v10.900L11.700 21.900z"/></svg>
+                <span><b>Download for Windows</b><small>Windows 10 or 11, 64-bit</small></span>
               </a>
-              <a class="btn btn-secondary" href="#demo">Watch the demo</a>
-              <a
-                class="btn btn-secondary"
-                href="https://github.com/HazzJC/gullp"
-                target="_blank"
-                rel="noopener"
-              >
-                View on GitHub
+              <a class="dl" href="https://github.com/HazzJC/gullp/releases/download/v1.3.1/Gullp-1.3.1-mac-arm64.dmg">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>
+                <span><b>Download for Mac</b><small>Apple Silicon, M1 or newer</small></span>
+              </a>
+              <a class="dl" href="https://github.com/HazzJC/gullp/releases/download/v1.3.1/Gullp-1.3.1-mac-x64.dmg">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>
+                <span><b>Download for Mac</b><small>Intel processor</small></span>
               </a>
             </div>
+            <p class="hero-links">
+              <a href="https://github.com/HazzJC/gullp/releases/download/v1.3.1/Gullp-v1.3.1-win-x64.zip">Portable Windows zip</a>
+              <a href="#install">First time opening it?</a>
+              <a href="#demo">Watch the demo</a>
+            </p>
           </div>
 
           <div class="split-shell" id="harbour-split">
             <div class="split-layer">
-              <img src="media/harbour-night.png" alt="Gullp! Night harbour screen" />
+              <img src="media/harbour-night.webp" alt="Gullp! Night harbour screen" />
             </div>
             <div class="split-layer split-top">
-              <img src="media/harbour-day.png" alt="Gullp! Day harbour screen" />
+              <img src="media/harbour-day.webp" alt="Gullp! Day harbour screen" />
             </div>
-            <span class="split-badge left">Day harbour</span>
-            <span class="split-badge right">Night harbour</span>
             <div
               class="split-handle"
               id="split-handle"
@@ -192,7 +197,7 @@
             <div class="video-frame">
               <video
                 src="media/demo.mp4"
-                poster="media/harbour-night.png"
+                poster="media/harbour-night.webp"
                 controls
                 playsinline
                 muted
@@ -250,6 +255,9 @@
             <button class="tour-tab" type="button" role="tab" data-tab="editor" aria-selected="true">
               Editor &amp; Timeline
             </button>
+            <button class="tour-tab" type="button" role="tab" data-tab="captions" aria-selected="false">
+              Captions
+            </button>
             <button class="tour-tab" type="button" role="tab" data-tab="compare" aria-selected="false">
               Before &amp; After
             </button>
@@ -263,7 +271,7 @@
 
           <div class="tour-stage">
             <div class="tour-frame">
-              <img id="tour-img" src="media/editor-night.png" alt="Gullp! editor screenshot" />
+              <img id="tour-img" src="media/editor-night.webp" alt="Gullp! editor screenshot" />
             </div>
             <div class="tour-info">
               <h3 id="tour-title">Simple timeline with live size estimate</h3>
@@ -297,7 +305,7 @@
             <article class="feat-card">
               <h3>Auto captions and part split</h3>
               <p>
-                Add automatic captions, made on your PC with a colour for each person talking, or
+                Add automatic captions, made on your computer with a colour for each person talking, or
                 split a longer video into multiple Discord-sized parts in one go.
               </p>
             </article>
@@ -319,13 +327,46 @@
         </div>
       </section>
 
+      <section class="block" id="install">
+        <div class="wrap">
+          <div class="section-head">
+            <h2>Opening it the first time</h2>
+            <p>Gullp! isn't code-signed yet, so your computer will ask you to confirm once.</p>
+          </div>
+          <div class="install-grid">
+            <article class="feat-card">
+              <h3>Windows 10 or 11 (64-bit)</h3>
+              <ol>
+                <li>Run <strong>Gullp-Setup</strong>. It installs for your account only, with no admin prompt.</li>
+                <li>If SmartScreen appears, choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+              </ol>
+            </article>
+            <article class="feat-card">
+              <h3>Mac (macOS 12 or newer)</h3>
+              <ol>
+                <li>Open the disk image and drag Gullp! into Applications.</li>
+                <li>Open Gullp!. macOS will block it.</li>
+                <li>
+                  Go to <strong>System Settings &gt; Privacy &amp; Security</strong> and choose
+                  <strong>Open Anyway</strong>.
+                </li>
+              </ol>
+              <p>
+                Not sure which Mac you have? Choose About This Mac in the Apple menu. M1, M2 or any other
+                M chip means Apple Silicon.
+              </p>
+            </article>
+          </div>
+        </div>
+      </section>
+
       <section class="block" id="hardware">
         <div class="wrap">
           <div class="section-head">
             <h2>Formats and graphics cards</h2>
             <p>
               You never have to touch these settings if you do not want to. Gullp! checks what your
-              PC supports on launch and uses your graphics card automatically for fast exports. On
+              computer supports on launch and uses your graphics card automatically for fast exports. On
               NVIDIA cards, heavy 1440p and 4K sources are decoded on the GPU too.
             </p>
           </div>
@@ -471,8 +512,8 @@ npm.cmd run capture  # refresh the screenshots and demo</code></pre>
           <strong>Gullp!</strong> · Local video compression for Discord.
         </div>
         <div class="footer-links">
-          <a href="https://github.com/HazzJC/gullp/releases/latest" target="_blank" rel="noopener">Download</a>
-          <a href="https://github.com/HazzJC/gullp/releases/tag/v1.3.1" target="_blank" rel="noopener">Release notes</a>
+          <a href="#">Download</a>
+          <a href="https://github.com/HazzJC/gullp/releases" target="_blank" rel="noopener">Release notes</a>
           <a href="https://github.com/HazzJC/gullp" target="_blank" rel="noopener">
             GitHub
           </a>
