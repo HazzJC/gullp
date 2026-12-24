@@ -16,7 +16,7 @@ const fs = require('node:fs')
 const fsp = fs.promises
 const path = require('node:path')
 const https = require('node:https')
-const { execFile } = require('node:child_process')
+const { execFile, spawn } = require('node:child_process')
 const { createHash, randomUUID } = require('node:crypto')
 const { Readable } = require('node:stream')
 const { pipeline } = require('node:stream/promises')
@@ -428,6 +428,30 @@ function recordingFolders() {
   })
 }
 
+// macOS asks before an app may look at the desktop and some other folders, and whatever touches one is
+// stuck until that's answered. Let a helper process do the waiting, and leave the folder out until then.
+const asked = new Set()
+const askers = new Set()
+function readyFolders() {
+  const folders = recordingFolders()
+  if (!mac) return folders
+  return folders.filter(([dir]) => {
+    if (asked.has(dir)) return ![...askers].some((child) => child.dir === dir)
+    asked.add(dir)
+    const child = spawn('/bin/ls', [dir], { stdio: 'ignore' })
+    child.dir = dir
+    askers.add(child)
+    const done = () => {
+      if (!askers.delete(child) || !win || win.isDestroyed()) return
+      startInboxWatchers()
+      scheduleInboxRefresh()
+    }
+    child.on('error', done)
+    child.on('exit', done)
+    return false
+  })
+}
+
 async function scanInbox() {
   const cutoff = Date.now() - 24 * 60 * 60 * 1000
   const found = []
@@ -463,7 +487,7 @@ async function scanInbox() {
       } catch {}
     }
   }
-  for (const [dir, label, depth] of recordingFolders()) {
+  for (const [dir, label, depth] of readyFolders()) {
     await inspectDir(dir, label, depth)
   }
   return found.sort((a, b) => b.mtime - a.mtime).slice(0, 6)
@@ -478,15 +502,13 @@ function scheduleInboxRefresh() {
   }, 1800) // Wait past scanInbox's 1.5 second guard for files still being written.
 }
 
-let watchRound = 0
 function startInboxWatchers() {
-  const round = ++watchRound
   for (const w of watchers.splice(0)) {
     try {
       w.close()
     } catch {}
   }
-  const watch = (dir, depth) => {
+  for (const [dir, , depth] of readyFolders()) {
     try {
       const w = fs.watch(dir, { recursive: depth > 0 && (process.platform === 'win32' || mac) }, () =>
         scheduleInboxRefresh()
@@ -494,16 +516,6 @@ function startInboxWatchers() {
       w.on('error', () => {})
       watchers.push(w)
     } catch {}
-  }
-  for (const [dir, , depth] of recordingFolders()) {
-    // macOS asks before an app may look at the desktop, and fs.watch freezes the whole app until that is
-    // answered. Reading the folder first does the waiting in the background.
-    if (mac)
-      fsp.readdir(dir).then(
-        () => round === watchRound && watch(dir, depth),
-        () => {}
-      )
-    else watch(dir, depth)
   }
 }
 
@@ -1595,7 +1607,7 @@ ipcMain.on('open-ready', (event) => {
 app.on('window-all-closed', () => app.quit())
 // Direct app.quit() skips window-all-closed. Wait for file handles and jobs in either case.
 app.once('will-quit', async (event) => {
-  watchRound++
+  for (const child of askers) child.kill()
   for (const w of watchers.splice(0)) {
     try {
       w.close()
