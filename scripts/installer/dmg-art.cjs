@@ -7,7 +7,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const root = path.join(__dirname, '../..')
-const size = { width: 600, height: 420 } // Matches window_rect in dmg.py, as do the icon positions.
+const size = { width: 600, height: 420 } // The space inside window_rect in dmg.py.
 const font = fs.readFileSync(
   path.join(root, 'node_modules/@fontsource-variable/dm-sans/files/dm-sans-latin-wght-normal.woff2')
 )
