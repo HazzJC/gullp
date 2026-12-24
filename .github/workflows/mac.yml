@@ -1,5 +1,6 @@
-# Builds the Mac installers for Apple Silicon and Intel, and tests the installed app on both.
-# The disk images are attached to the run, ready to add to a release:
+# Builds the Mac installer for Intel and tests the installed app. GitHub rarely has a free Apple Silicon
+# machine for this, so build and test that one on a Mac with `npm run installer`.
+# The disk image is attached to the run, ready to add to a release:
 #   gh run download <run id> --dir release/mac
 name: Mac installer
 
@@ -23,7 +24,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, runner: macos-26 }
           - { arch: x64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60

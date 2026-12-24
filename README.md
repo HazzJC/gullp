@@ -208,7 +208,7 @@ npm.cmd run speech -- --target darwin-arm64
 
 The installer is built with [NSIS](https://nsis.sourceforge.io), which is downloaded into `vendor/nsis` and checked in the same way. Its scenes are rendered from the app's own seagull crew. `node scripts/installer.mjs --fast` skips the strong compression while you try changes. For unattended installs use `/S`, with `/D=C:\path` last to pick the folder.
 
-On a Mac, use `npm` instead of `npm.cmd`. `npm run package` builds `release/Gullp.app` and `npm run installer` builds `release/Gullp-<version>-mac-<arch>.dmg`, for the kind of processor it runs on. The disk image needs Python 3.11 or newer. [mac.yml](.github/workflows/mac.yml) builds and tests both kinds on GitHub, for every version tag or when run by hand, and attaches the disk images to the run.
+On a Mac, use `npm` instead of `npm.cmd`. `npm run package` builds `release/Gullp.app` and `npm run installer` builds `release/Gullp-<version>-mac-<arch>.dmg`, for the kind of processor it runs on. The disk image needs Python 3.11 or newer. [mac.yml](.github/workflows/mac.yml) builds and tests the Intel one on GitHub, for every version tag or when run by hand, and attaches the disk image to the run. Build the Apple Silicon one on a Mac.
 
 To include captions in the engine tests, download the models once with `node scripts/models.mjs vendor/models` (740 MB) and set `GULLP_MODELS` to that folder.
 
