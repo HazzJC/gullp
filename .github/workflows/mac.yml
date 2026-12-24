@@ -62,6 +62,20 @@ jobs:
           path: release/*.dmg
           compression-level: 0
           if-no-files-found: error
+      - name: Photograph the installer window
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          hdiutil attach release/*.dmg
+          open '/Volumes/Gullp!'
+          sleep 8
+          screencapture -x window.png
+          hdiutil detach '/Volumes/Gullp!'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: window-${{ matrix.arch }}
+          path: window.png
+          if-no-files-found: ignore
       - name: Install from the disk image
         run: |
           hdiutil attach release/*.dmg -mountpoint /Volumes/Gullp -nobrowse
