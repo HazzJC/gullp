@@ -324,6 +324,8 @@ test('crop, preview, zoom, edit, compress, watch and save', { timeout: 300000 },
     await page.waitForFunction(() => document.querySelector('.finished video')?.readyState >= 2)
     await page.locator('.finished video').evaluate((video) => video.requestFullscreen())
     await page.waitForFunction(() => document.fullscreenElement?.matches('.finished video'))
+    // macOS ignores a request to leave while it is still animating in.
+    if (process.platform === 'darwin') await page.waitForTimeout(3000)
     await page.evaluate(() => document.exitFullscreen())
     await page.waitForFunction(() => !document.fullscreenElement)
     await page.getByText('Ready to share!').waitFor()
