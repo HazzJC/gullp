@@ -124,7 +124,7 @@ test(
   }
 )
 
-test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
+test('crop, preview, zoom, edit, compress, watch and save', { timeout: 300000 }, async (t) => {
   const { probe, configure } = await import('../desktop/engine.mjs')
   const vendor = path.resolve('vendor/ffmpeg', process.platform + '-' + process.arch)
   const exe = process.platform === 'win32' ? '.exe' : ''
@@ -208,7 +208,10 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     await click('Try a sample')
     await page.waitForFunction(() => document.querySelector('.stage video')?.readyState >= 2)
     await page.getByTitle('Mute and remove audio').click()
-    await page.locator('.compact .listen').waitFor()
+    // The crew step aside in short windows, as on a small Mac screen.
+    const short = await page.evaluate(() => matchMedia('(max-height: 700px)').matches)
+    const crew = (job) => page.locator('.compact .' + job).waitFor({ state: short ? 'attached' : 'visible' })
+    await crew('listen')
     await page.getByTitle('Restore audio').click()
     await click('Dark mode')
     await click('Advanced controls')
@@ -298,7 +301,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
     await resolution.press('ArrowLeft')
     assert.match(await resolution.getAttribute('aria-valuetext'), /^240p/)
     await page.getByRole('slider', { name: 'Video bitrate' }).press('ArrowLeft')
-    await page.locator('.compact .shine').waitFor()
+    await crew('shine')
     await page.getByRole('button', { name: 'Reset to auto' }).waitFor()
     await app.evaluate(({ dialog }, dir) => {
       dialog.showSaveDialog = async (_window, options) => ({
@@ -390,7 +393,7 @@ test('crop, preview, zoom, edit, compress, watch and save', async (t) => {
   )
 })
 
-test('head start, batch order and remembered hardware', async (t) => {
+test('head start, batch order and remembered hardware', { timeout: 300000 }, async (t) => {
   const { execFileSync } = require('node:child_process')
   const fs = require('node:fs')
   const vendor = path.resolve('vendor/ffmpeg', process.platform + '-' + process.arch)

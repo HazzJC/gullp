@@ -71,6 +71,15 @@ jobs:
           codesign --verify --deep --strict --verbose=2 /Applications/Gullp.app
           lipo -archs /Applications/Gullp.app/Contents/MacOS/Gullp
       - name: Test the installed app
-        run: node tests/desktop.cjs --packaged
+        timeout-minutes: 12
+        # Every step goes in a log, which shows where a test got stuck.
+        run: node tests/desktop.cjs --packaged 2> ui-steps.log
         env:
           GULLP_APP: /Applications/Gullp.app/Contents/MacOS/Gullp
+          DEBUG: pw:api
+      - uses: actions/upload-artifact@v7
+        if: ${{ !success() }}
+        with:
+          name: ui-steps-${{ matrix.arch }}
+          path: ui-steps.log
+          if-no-files-found: ignore
